@@ -149,6 +149,7 @@ pub enum LogLevel {
 pub struct LogEntry {
     pub level: LogLevel,
     pub text: String,
+    pub repeat: usize,
 }
 
 /// Localized status of a queued batch sizing job.
@@ -233,6 +234,8 @@ pub struct AppState {
     pub is_busy: bool,
     pub progress_frac: f32,
     pub progress_message: String,
+    pub last_status_message: String,
+    pub last_status_level: LogLevel,
     pub show_logs: bool,
     pub logs: Vec<LogEntry>,
 }
@@ -274,7 +277,9 @@ impl Default for AppState {
             is_busy: false,
             progress_frac: 0.0,
             progress_message: String::new(),
-            show_logs: true,
+            last_status_message: String::new(),
+            last_status_level: LogLevel::Info,
+            show_logs: false,
             logs: Vec::new(),
         }
     }
@@ -282,13 +287,34 @@ impl Default for AppState {
 
 impl AppState {
     pub fn push_log(&mut self, level: LogLevel, text: impl Into<String>) {
+        let text = text.into();
+        if matches!(level, LogLevel::Error | LogLevel::Warn | LogLevel::Success) {
+            self.last_status_message = text.clone();
+            self.last_status_level = level;
+        }
+        if let Some(last) = self.logs.last_mut()
+            && last.level == level
+            && last.text == text
+        {
+            last.repeat += 1;
+            return;
+        }
         self.logs.push(LogEntry {
             level,
-            text: text.into(),
+            text,
+            repeat: 1,
         });
         if self.logs.len() > 500 {
             self.logs.drain(0..100);
         }
+    }
+
+    pub fn issue_log_count(&self) -> usize {
+        self.logs
+            .iter()
+            .filter(|e| matches!(e.level, LogLevel::Warn | LogLevel::Error))
+            .map(|e| e.repeat)
+            .sum()
     }
 
     /// Converts current GUI state into a validated `SizingJobConfig` compatible with `kururi-cli`.
@@ -553,5 +579,16 @@ mod tests {
             assert_ne!(ja, en);
             assert_ne!(zh, ja);
         }
+    }
+
+    #[test]
+    fn consecutive_identical_logs_collapse_with_repeat_count() {
+        let mut state = AppState::default();
+        state.push_log(LogLevel::Error, "missing file");
+        state.push_log(LogLevel::Error, "missing file");
+        state.push_log(LogLevel::Error, "missing file");
+        assert_eq!(state.logs.len(), 1);
+        assert_eq!(state.logs[0].repeat, 3);
+        assert_eq!(state.issue_log_count(), 3);
     }
 }

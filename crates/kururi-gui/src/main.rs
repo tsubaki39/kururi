@@ -13,6 +13,7 @@ mod app;
 mod fonts;
 mod panels;
 mod state;
+mod theme;
 mod worker;
 
 use kururi_core::Locale;

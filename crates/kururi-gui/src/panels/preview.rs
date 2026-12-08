@@ -1,14 +1,16 @@
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::sync::mpsc::Sender;
 
-use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use glam::{DMat4, DVec3, DVec4};
 use kururi_core::collision::RigidBodyWorldTransform;
 use kururi_core::kinematics::eval_chain_fk;
 use kururi_core::{RigRigidBody, SizingRig};
 use kururi_mmd::{RigidBodyShape, VmdMotion};
 
+use crate::panels::primary_button;
 use crate::state::{AppState, LogLevel, PreviewCamera, PreviewMode};
+use crate::theme::Palette;
 use crate::worker::{UiEvent, spawn_preview_build};
 
 /// Standard anatomical bone connections rendered in the 3D skeleton preview.
@@ -42,66 +44,119 @@ pub fn show(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     state: &mut AppState,
+    p: &Palette,
     tx: &Sender<UiEvent>,
 ) {
-    // Toolbar
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled(!state.is_busy, egui::Button::new(tr!("preview.load")))
-            .clicked()
-        {
-            match state.to_job_config() {
-                Ok(cfg) => {
-                    state.is_busy = true;
-                    state.progress_message = tr!("preview.building").into();
-                    spawn_preview_build(cfg, state.selected_dataset, tx.clone(), ctx.clone());
+    let col_src = Color32::from_rgb(59, 130, 246);
+    let col_tgt = Color32::from_rgb(16, 185, 129);
+    let col_rb = Color32::from_rgb(245, 158, 11);
+
+    // Compact elevated toolbar card
+    Frame::new()
+        .fill(p.card_bg)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                if primary_button(ui, p, !state.is_busy, tr!("preview.load")).clicked() {
+                    match state.to_job_config() {
+                        Ok(cfg) => {
+                            state.is_busy = true;
+                            state.progress_message = tr!("preview.building").into();
+                            spawn_preview_build(
+                                cfg,
+                                state.selected_dataset,
+                                tx.clone(),
+                                ctx.clone(),
+                            );
+                        }
+                        Err(err) => {
+                            state.show_logs = true;
+                            state.push_log(LogLevel::Error, err);
+                        }
+                    }
                 }
-                Err(err) => state.push_log(LogLevel::Error, err),
-            }
-        }
 
-        ui.separator();
-        ui.selectable_value(
-            &mut state.preview_mode,
-            PreviewMode::SideBySide,
-            tr!("preview.mode_side"),
-        );
-        ui.selectable_value(
-            &mut state.preview_mode,
-            PreviewMode::Overlay,
-            tr!("preview.mode_overlay"),
-        );
-        ui.selectable_value(
-            &mut state.preview_mode,
-            PreviewMode::TargetOnly,
-            tr!("preview.mode_target"),
-        );
-        ui.checkbox(&mut state.preview_show_rigidbodies, tr!("preview.show_rb"));
-        if ui.button(tr!("preview.reset_cam")).clicked() {
-            state.preview_camera = PreviewCamera::default();
-        }
-    });
+                ui.separator();
+                ui.selectable_value(
+                    &mut state.preview_mode,
+                    PreviewMode::SideBySide,
+                    tr!("preview.mode_side"),
+                );
+                ui.selectable_value(
+                    &mut state.preview_mode,
+                    PreviewMode::Overlay,
+                    tr!("preview.mode_overlay"),
+                );
+                ui.selectable_value(
+                    &mut state.preview_mode,
+                    PreviewMode::TargetOnly,
+                    tr!("preview.mode_target"),
+                );
+                ui.separator();
+                ui.checkbox(&mut state.preview_show_rigidbodies, tr!("preview.show_rb"));
 
-    // Playback / frame scrubber
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(tr!("preview.reset_cam")).clicked() {
+                        state.preview_camera = PreviewCamera::default();
+                    }
+                    if ui.button(tr!("preview.view_side")).clicked() {
+                        state.preview_camera.yaw = FRAC_PI_2;
+                        state.preview_camera.pitch = 0.08;
+                    }
+                    if ui.button(tr!("preview.view_front")).clicked() {
+                        state.preview_camera.yaw = 0.0;
+                        state.preview_camera.pitch = 0.08;
+                    }
+                });
+            });
+
+            ui.add_space(6.0);
+
+            // Playback scrubber + colored legend dots
+            let max_frame = state
+                .preview_bundle
+                .as_ref()
+                .map(|b| b.max_frame)
+                .unwrap_or(0);
+            ui.horizontal_wrapped(|ui| {
+                let play_lbl = if state.preview_playing {
+                    tr!("preview.pause")
+                } else {
+                    tr!("preview.play")
+                };
+                if ui.button(play_lbl).clicked() && max_frame > 0 {
+                    state.preview_playing = !state.preview_playing;
+                }
+                ui.label(tr!("preview.frame"));
+                ui.add(egui::Slider::new(
+                    &mut state.preview_frame,
+                    0..=max_frame.max(1),
+                ));
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for (col, label) in [
+                        (col_rb, tr!("preview.legend_rb")),
+                        (col_tgt, tr!("preview.legend_target")),
+                        (col_src, tr!("preview.legend_source")),
+                    ] {
+                        ui.label(RichText::new(label).size(12.0).color(p.text_secondary));
+                        let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
+                        ui.painter().circle_filled(dot_r.center(), 4.0, col);
+                    }
+                });
+            });
+        });
+
+    ui.add_space(10.0);
+
     let max_frame = state
         .preview_bundle
         .as_ref()
         .map(|b| b.max_frame)
         .unwrap_or(0);
-    ui.horizontal(|ui| {
-        let play_lbl = if state.preview_playing {
-            tr!("preview.pause")
-        } else {
-            tr!("preview.play")
-        };
-        if ui.button(play_lbl).clicked() && max_frame > 0 {
-            state.preview_playing = !state.preview_playing;
-        }
-        ui.label(tr!("preview.frame"));
-        ui.add(egui::Slider::new(&mut state.preview_frame, 0..=max_frame.max(1)));
-        ui.weak(tr!("preview.hint"));
-    });
-
     if state.preview_playing && max_frame > 0 {
         state.preview_frame = (state.preview_frame + 1) % (max_frame + 1);
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
@@ -109,7 +164,8 @@ pub fn show(
 
     // 3D viewport area
     let avail = ui.available_size();
-    let (rect, response) = ui.allocate_exact_size(avail.max(Vec2::new(200.0, 260.0)), Sense::click_and_drag());
+    let (rect, response) =
+        ui.allocate_exact_size(avail.max(Vec2::new(200.0, 260.0)), Sense::click_and_drag());
 
     // Orbit / pan / zoom mouse interaction
     if response.dragged_by(egui::PointerButton::Primary) {
@@ -127,8 +183,9 @@ pub fn show(
     if response.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll.abs() > 0.1 {
-            state.preview_camera.distance =
-                (state.preview_camera.distance * (1.0 - f64::from(scroll) * 0.0015)).clamp(4.0, 180.0);
+            state.preview_camera.distance = (state.preview_camera.distance
+                * (1.0 - f64::from(scroll) * 0.0015))
+                .clamp(4.0, 180.0);
         }
     }
     if response.double_clicked() {
@@ -137,29 +194,69 @@ pub fn show(
 
     let painter = ui.painter_at(rect);
     let bg = if state.dark_mode {
-        Color32::from_rgb(20, 23, 30)
+        Color32::from_rgb(16, 20, 28)
     } else {
-        Color32::from_rgb(238, 241, 246)
+        Color32::from_rgb(236, 240, 247)
     };
-    painter.rect_filled(rect, 6.0, bg);
+    painter.rect_filled(rect, 10.0, bg);
     painter.rect_stroke(
         rect,
-        6.0,
-        Stroke::new(1.0, Color32::from_gray(70)),
+        10.0,
+        Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,
     );
 
     let vp = build_orbit_vp(&state.preview_camera, rect);
     draw_ground_grid(&painter, rect, &vp, state.dark_mode);
 
+    // Subtle bottom-left controls HUD pill
+    let hud_bg = if state.dark_mode {
+        Color32::from_rgba_unmultiplied(24, 29, 39, 210)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 225)
+    };
+    let hint_galley = painter.layout_no_wrap(
+        tr!("preview.hint").to_owned(),
+        egui::FontId::proportional(11.5),
+        p.text_secondary,
+    );
+    let hint_pos = Pos2::new(rect.left() + 14.0, rect.bottom() - hint_galley.size().y - 12.0);
+    let hint_bg = Rect::from_min_size(
+        Pos2::new(hint_pos.x - 8.0, hint_pos.y - 4.0),
+        hint_galley.size() + Vec2::new(16.0, 8.0),
+    );
+    painter.rect_filled(hint_bg, 6.0, hud_bg);
+    painter.rect_stroke(
+        hint_bg,
+        6.0,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(hint_pos, hint_galley, p.text_secondary);
+
     let Some(bundle) = &state.preview_bundle else {
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            tr!("preview.empty"),
-            egui::FontId::proportional(15.0),
-            Color32::GRAY,
+        // High-contrast floating card pill for empty viewport state (never obscured by grid lines)
+        let msg_galley = painter.layout_no_wrap(
+            tr!("preview.empty").to_owned(),
+            egui::FontId::proportional(14.0),
+            p.text_primary,
         );
+        let pill_rect = Rect::from_center_size(
+            rect.center(),
+            msg_galley.size() + Vec2::new(36.0, 22.0),
+        );
+        painter.rect_filled(pill_rect, 10.0, hud_bg);
+        painter.rect_stroke(
+            pill_rect,
+            10.0,
+            Stroke::new(1.0, p.border),
+            egui::StrokeKind::Inside,
+        );
+        let text_pos = Pos2::new(
+            pill_rect.center().x - msg_galley.size().x * 0.5,
+            pill_rect.center().y - msg_galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, msg_galley, p.text_primary);
         return;
     };
 
@@ -178,7 +275,7 @@ pub fn show(
             &bundle.org_motion,
             fno,
             org_shift,
-            Color32::from_rgb(90, 165, 255),
+            col_src,
         );
     }
 
@@ -190,11 +287,11 @@ pub fn show(
         &bundle.rep_motion,
         fno,
         rep_shift,
-        Color32::from_rgb(65, 225, 175),
+        col_tgt,
     );
 
     if state.preview_show_rigidbodies {
-        let rb_color = Color32::from_rgba_unmultiplied(255, 165, 65, 180);
+        let rb_color = Color32::from_rgba_unmultiplied(245, 158, 11, 190);
         if let Some(head_rb) = &bundle.rep_rig.head_avoidance_sphere {
             draw_rigidbody_wireframe(
                 &painter,
@@ -211,7 +308,10 @@ pub fn show(
         let ds_idx = state.selected_dataset.min(state.datasets.len() - 1);
         let selected_names = &state.datasets[ds_idx].avoidance.target_rigidbodies;
         for rb in &bundle.rep_rig.rigidbodies {
-            if selected_names.iter().any(|n| rb.name == *n || rb.name.contains(n)) {
+            if selected_names
+                .iter()
+                .any(|n| rb.name == *n || rb.name.contains(n))
+            {
                 draw_rigidbody_wireframe(
                     &painter,
                     rect,

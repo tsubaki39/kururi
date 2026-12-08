@@ -1,10 +1,12 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Vec2};
 use kururi_core::{CancellationToken, Locale, SizingJobConfig};
 
 use crate::fonts::configure_cjk_fonts;
-use crate::panels;
+use crate::panels::{self, danger_button, pill_badge, primary_button};
 use crate::state::{ActiveTab, AppState, LogLevel};
+use crate::theme::{Palette, apply_kururi_theme};
 use crate::worker::{UiEvent, spawn_inspect_motion, spawn_inspect_pmx, spawn_sizing_job};
 
 pub struct KururiApp {
@@ -20,6 +22,11 @@ impl KururiApp {
         let mut state = AppState::default();
         let locale = state.locale;
         rust_i18n::set_locale(locale.code());
+
+        // Follow OS theme by default (falling back to Light if unavailable)
+        state.dark_mode = matches!(cc.egui_ctx.system_theme(), Some(egui::Theme::Dark));
+        apply_kururi_theme(&cc.egui_ctx, state.dark_mode);
+
         if let Some(font_path) = configure_cjk_fonts(&cc.egui_ctx) {
             state.push_log(
                 LogLevel::Info,
@@ -28,7 +35,6 @@ impl KururiApp {
         } else {
             state.push_log(LogLevel::Warn, tr!("msg.no_cjk_font"));
         }
-        apply_theme(&cc.egui_ctx, state.dark_mode);
 
         let (tx, rx) = mpsc::channel();
         Self {
@@ -96,9 +102,11 @@ impl KururiApp {
                                 );
                             }
                         }
-                        Err(err) => self
-                            .state
-                            .push_log(LogLevel::Error, tr!("log.sizing_failed", err = err)),
+                        Err(err) => {
+                            self.state.show_logs = true;
+                            self.state
+                                .push_log(LogLevel::Error, tr!("log.sizing_failed", err = err));
+                        }
                     }
                 }
                 UiEvent::BatchJobProgress { index, status } => {
@@ -109,6 +117,9 @@ impl KururiApp {
                 UiEvent::BatchFinished { succeeded, failed } => {
                     self.state.is_busy = false;
                     self.state.progress_frac = 1.0;
+                    if failed > 0 {
+                        self.state.show_logs = true;
+                    }
                     self.state.push_log(
                         if failed == 0 {
                             LogLevel::Success
@@ -150,9 +161,11 @@ impl KururiApp {
                             }
                         }
                     }
-                    Err(e) => self
-                        .state
-                        .push_log(LogLevel::Error, tr!("log.pmx_inspect_err", err = e)),
+                    Err(e) => {
+                        self.state.show_logs = true;
+                        self.state
+                            .push_log(LogLevel::Error, tr!("log.pmx_inspect_err", err = e));
+                    }
                 },
                 UiEvent::MotionInspected {
                     dataset_idx,
@@ -174,9 +187,11 @@ impl KururiApp {
                             ds.motion_meta = Some(meta);
                         }
                     }
-                    Err(e) => self
-                        .state
-                        .push_log(LogLevel::Error, tr!("log.motion_inspect_err", err = e)),
+                    Err(e) => {
+                        self.state.show_logs = true;
+                        self.state
+                            .push_log(LogLevel::Error, tr!("log.motion_inspect_err", err = e));
+                    }
                 },
                 UiEvent::PreviewLoaded(res) => {
                     self.state.is_busy = false;
@@ -190,16 +205,21 @@ impl KururiApp {
                             );
                             self.state.preview_bundle = Some(*bundle);
                         }
-                        Err(e) => self
-                            .state
-                            .push_log(LogLevel::Error, tr!("log.preview_failed", err = e)),
+                        Err(e) => {
+                            self.state.show_logs = true;
+                            self.state
+                                .push_log(LogLevel::Error, tr!("log.preview_failed", err = e));
+                        }
                     }
                 }
                 UiEvent::ToolFinished(res) => {
                     self.state.is_busy = false;
                     match res {
                         Ok(msg) => self.state.push_log(LogLevel::Success, msg),
-                        Err(err) => self.state.push_log(LogLevel::Error, err),
+                        Err(err) => {
+                            self.state.show_logs = true;
+                            self.state.push_log(LogLevel::Error, err);
+                        }
                     }
                 }
             }
@@ -271,6 +291,7 @@ impl KururiApp {
                     }
                     Err(e) => {
                         let loc = self.state.locale;
+                        self.state.show_logs = true;
                         self.state.push_log(LogLevel::Error, e.localized(loc));
                     }
                 },
@@ -278,13 +299,37 @@ impl KururiApp {
             }
         }
     }
-}
 
-fn apply_theme(ctx: &egui::Context, dark: bool) {
-    if dark {
-        ctx.set_visuals(egui::Visuals::dark());
-    } else {
-        ctx.set_visuals(egui::Visuals::light());
+    fn draw_drag_overlay(&self, ctx: &egui::Context, p: &Palette) {
+        let is_hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if !is_hovering {
+            return;
+        }
+        let rect = ctx.content_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("drop_overlay_layer"),
+        ));
+        painter.rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(15, 23, 42, 145),
+        );
+        let box_rect = egui::Rect::from_center_size(rect.center(), Vec2::new(460.0, 120.0));
+        painter.rect_filled(box_rect, 14.0, p.card_bg);
+        painter.rect_stroke(
+            box_rect,
+            14.0,
+            Stroke::new(2.0, p.accent),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            box_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            tr!("drop_overlay"),
+            egui::FontId::proportional(16.0),
+            p.text_primary,
+        );
     }
 }
 
@@ -300,119 +345,172 @@ impl eframe::App for KururiApp {
             self.synced_locale = self.state.locale;
         }
 
+        let p = Palette::for_mode(self.state.dark_mode);
+
         // Top Navigation & Actions Bar
-        egui::Panel::top("top_bar").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.heading("Kururi").on_hover_text(tr!("app_title"));
-                ui.separator();
+        let top_frame = Frame::new()
+            .fill(p.surface_bar)
+            .stroke(Stroke::new(1.0, p.border))
+            .inner_margin(Margin::symmetric(16, 10));
 
-                let tabs = [
-                    (ActiveTab::Sizing, tr!("tab.sizing")),
-                    (ActiveTab::Arm, tr!("tab.arm")),
-                    (ActiveTab::MorphAlias, tr!("tab.morph_alias")),
-                    (ActiveTab::Camera, tr!("tab.camera")),
-                    (ActiveTab::Preview, tr!("tab.preview")),
-                    (ActiveTab::BatchTools, tr!("tab.batch_tools")),
-                ];
-                for (tab, label) in tabs {
-                    if ui.selectable_label(self.state.active_tab == tab, label).clicked() {
-                        self.state.active_tab = tab;
-                    }
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let theme_lbl = if self.state.dark_mode {
-                        tr!("btn.theme_light")
-                    } else {
-                        tr!("btn.theme_dark")
-                    };
-                    if ui.button(theme_lbl).clicked() {
-                        self.state.dark_mode = !self.state.dark_mode;
-                        apply_theme(&ctx, self.state.dark_mode);
-                    }
-
-                    egui::ComboBox::from_id_salt("lang_combo")
-                        .selected_text(match self.state.locale {
-                            Locale::ZhCn => "中文",
-                            Locale::JaJp => "日本語",
-                            Locale::EnUs => "English",
-                        })
-                        .width(78.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.state.locale, Locale::ZhCn, "中文");
-                            ui.selectable_value(&mut self.state.locale, Locale::JaJp, "日本語");
-                            ui.selectable_value(&mut self.state.locale, Locale::EnUs, "English");
+        egui::Panel::top("top_bar")
+            .frame(top_frame)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    // Brand emblem + title
+                    Frame::new()
+                        .fill(p.accent)
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("K").strong().size(14.0).color(Color32::WHITE));
                         });
+                    ui.label(
+                        RichText::new("Kururi")
+                            .strong()
+                            .size(17.0)
+                            .color(p.text_primary),
+                    )
+                    .on_hover_text(tr!("app_title"));
 
-                    if ui.button(tr!("btn.save_preset")).clicked() {
-                        match self.state.to_job_config() {
-                            Ok(cfg) => {
-                                if let Some(p) = rfd::FileDialog::new()
-                                    .add_filter(tr!("flt.preset_toml"), &["toml"])
-                                    .add_filter(tr!("flt.preset_json"), &["json"])
-                                    .save_file()
-                                {
-                                    let is_json = p
-                                        .extension()
-                                        .and_then(|s| s.to_str())
-                                        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-                                    let serialized = if is_json {
-                                        serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())
-                                    } else {
-                                        toml::to_string_pretty(&cfg).map_err(|e| e.to_string())
-                                    };
-                                    match serialized
-                                        .and_then(|s| std::fs::write(&p, s).map_err(|e| e.to_string()))
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+
+                    let tabs = [
+                        (ActiveTab::Sizing, tr!("tab.sizing")),
+                        (ActiveTab::Arm, tr!("tab.arm")),
+                        (ActiveTab::MorphAlias, tr!("tab.morph_alias")),
+                        (ActiveTab::Camera, tr!("tab.camera")),
+                        (ActiveTab::Preview, tr!("tab.preview")),
+                        (ActiveTab::BatchTools, tr!("tab.batch_tools")),
+                    ];
+                    for (tab, label) in tabs {
+                        let active = self.state.active_tab == tab;
+                        let btn = egui::Button::new(
+                            RichText::new(label)
+                                .size(13.5)
+                                .color(if active { Color32::WHITE } else { p.text_primary }),
+                        )
+                        .fill(if active { p.accent } else { Color32::TRANSPARENT })
+                        .stroke(if active {
+                            Stroke::new(1.0, p.accent_hover)
+                        } else {
+                            Stroke::NONE
+                        })
+                        .corner_radius(CornerRadius::same(7))
+                        .min_size(Vec2::new(0.0, 28.0));
+                        if ui.add(btn).clicked() {
+                            self.state.active_tab = tab;
+                        }
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let theme_lbl = if self.state.dark_mode {
+                            tr!("btn.theme_light")
+                        } else {
+                            tr!("btn.theme_dark")
+                        };
+                        if ui.button(theme_lbl).clicked() {
+                            self.state.dark_mode = !self.state.dark_mode;
+                            apply_kururi_theme(&ctx, self.state.dark_mode);
+                        }
+
+                        egui::ComboBox::from_id_salt("lang_combo")
+                            .selected_text(match self.state.locale {
+                                Locale::ZhCn => "中文",
+                                Locale::JaJp => "日本語",
+                                Locale::EnUs => "English",
+                            })
+                            .width(82.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.state.locale, Locale::ZhCn, "中文");
+                                ui.selectable_value(&mut self.state.locale, Locale::JaJp, "日本語");
+                                ui.selectable_value(&mut self.state.locale, Locale::EnUs, "English");
+                            });
+
+                        if ui.button(tr!("btn.save_preset")).clicked() {
+                            match self.state.to_job_config() {
+                                Ok(cfg) => {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter(tr!("flt.preset_toml"), &["toml"])
+                                        .add_filter(tr!("flt.preset_json"), &["json"])
+                                        .save_file()
                                     {
-                                        Ok(()) => self.state.push_log(
-                                            LogLevel::Success,
-                                            tr!("log.preset_saved", path = p.display()),
-                                        ),
-                                        Err(e) => self.state.push_log(LogLevel::Error, e),
+                                        let is_json = path
+                                            .extension()
+                                            .and_then(|s| s.to_str())
+                                            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+                                        let serialized = if is_json {
+                                            serde_json::to_string_pretty(&cfg)
+                                                .map_err(|e| e.to_string())
+                                        } else {
+                                            toml::to_string_pretty(&cfg).map_err(|e| e.to_string())
+                                        };
+                                        match serialized.and_then(|s| {
+                                            std::fs::write(&path, s).map_err(|e| e.to_string())
+                                        }) {
+                                            Ok(()) => self.state.push_log(
+                                                LogLevel::Success,
+                                                tr!("log.preset_saved", path = path.display()),
+                                            ),
+                                            Err(e) => {
+                                                self.state.show_logs = true;
+                                                self.state.push_log(LogLevel::Error, e);
+                                            }
+                                        }
                                     }
                                 }
+                                Err(e) => {
+                                    self.state.show_logs = true;
+                                    self.state.push_log(LogLevel::Error, e);
+                                }
                             }
-                            Err(e) => self.state.push_log(LogLevel::Error, e),
                         }
-                    }
 
-                    if ui.button(tr!("btn.load_preset")).clicked()
-                        && let Some(p) = rfd::FileDialog::new()
-                            .add_filter(tr!("flt.preset"), &["toml", "json"])
-                            .pick_file()
-                    {
-                        match SizingJobConfig::from_file(&p) {
-                            Ok(cfg) => {
-                                self.state.apply_job_config(cfg);
-                                rust_i18n::set_locale(self.state.locale.code());
-                                panels::sizing::trigger_inspect_all(&self.state, &self.tx, &ctx);
-                                self.state.push_log(
-                                    LogLevel::Success,
-                                    tr!("log.preset_loaded", path = p.display()),
-                                );
-                            }
-                            Err(e) => {
-                                let loc = self.state.locale;
-                                self.state.push_log(LogLevel::Error, e.localized(loc));
+                        if ui.button(tr!("btn.load_preset")).clicked()
+                            && let Some(path) = rfd::FileDialog::new()
+                                .add_filter(tr!("flt.preset"), &["toml", "json"])
+                                .pick_file()
+                        {
+                            match SizingJobConfig::from_file(&path) {
+                                Ok(cfg) => {
+                                    self.state.apply_job_config(cfg);
+                                    rust_i18n::set_locale(self.state.locale.code());
+                                    panels::sizing::trigger_inspect_all(
+                                        &self.state,
+                                        &self.tx,
+                                        &ctx,
+                                    );
+                                    self.state.push_log(
+                                        LogLevel::Success,
+                                        tr!("log.preset_loaded", path = path.display()),
+                                    );
+                                }
+                                Err(e) => {
+                                    let loc = self.state.locale;
+                                    self.state.show_logs = true;
+                                    self.state.push_log(LogLevel::Error, e.localized(loc));
+                                }
                             }
                         }
-                    }
+                    });
                 });
             });
-            ui.add_space(4.0);
-        });
 
         // Persistent Bottom Action Bar + Collapsible Log Drawer
+        let bottom_frame = Frame::new()
+            .fill(p.surface_bar)
+            .stroke(Stroke::new(1.0, p.border))
+            .inner_margin(Margin::symmetric(16, 10));
+
         egui::Panel::bottom("bottom_bar")
-            .resizable(true)
-            .min_size(if self.state.show_logs { 150.0 } else { 44.0 })
+            .frame(bottom_frame)
+            .resizable(self.state.show_logs)
+            .min_size(if self.state.show_logs { 170.0 } else { 48.0 })
             .show(ui, |ui| {
-                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!self.state.is_busy, egui::Button::new(tr!("btn.run_sizing")))
-                        .clicked()
+                    if primary_button(ui, &p, !self.state.is_busy, tr!("btn.run_sizing")).clicked()
                     {
                         match self.state.to_job_config() {
                             Ok(cfg) => {
@@ -427,65 +525,136 @@ impl eframe::App for KururiApp {
                                     ctx.clone(),
                                 );
                             }
-                            Err(e) => self.state.push_log(LogLevel::Error, e),
+                            Err(e) => {
+                                self.state.show_logs = true;
+                                self.state.push_log(LogLevel::Error, e);
+                            }
                         }
                     }
 
-                    if self.state.is_busy && ui.button(tr!("btn.cancel")).clicked() {
+                    if self.state.is_busy && danger_button(ui, &p, tr!("btn.cancel")).clicked() {
                         self.cancel_token.cancel();
                         self.state.push_log(LogLevel::Warn, tr!("msg.cancel_requested"));
                     }
 
                     if ui
-                        .add_enabled(!self.state.is_busy, egui::Button::new(tr!("btn.inspect_all")))
+                        .add_enabled(
+                            !self.state.is_busy,
+                            egui::Button::new(tr!("btn.inspect_all"))
+                                .min_size(Vec2::new(0.0, 28.0)),
+                        )
                         .clicked()
                     {
                         panels::sizing::trigger_inspect_all(&self.state, &self.tx, &ctx);
                     }
 
-                    ui.add(
-                        egui::ProgressBar::new(self.state.progress_frac)
-                            .text(&self.state.progress_message)
-                            .desired_width((ui.available_width() - 180.0).max(120.0)),
-                    );
+                    ui.add_space(6.0);
 
-                    if ui.small_button(tr!("btn.toggle_log")).clicked() {
-                        self.state.show_logs = !self.state.show_logs;
+                    // Clean status area: show animated progress bar ONLY while busy; otherwise show crisp status pill
+                    if self.state.is_busy {
+                        let bar_w = (ui.available_width() - 200.0).max(160.0);
+                        ui.add(
+                            egui::ProgressBar::new(self.state.progress_frac.clamp(0.02, 1.0))
+                                .fill(p.accent)
+                                .text(&self.state.progress_message)
+                                .show_percentage()
+                                .desired_width(bar_w),
+                        );
+                    } else if !self.state.last_status_message.is_empty() {
+                        let (fg, bg) = match self.state.last_status_level {
+                            LogLevel::Success => (p.success, p.success_bg),
+                            LogLevel::Warn => (p.warn, p.warn_bg),
+                            LogLevel::Error => (p.error, p.error_bg),
+                            LogLevel::Info => (p.info, p.info_bg),
+                        };
+                        pill_badge(ui, &self.state.last_status_message, fg, bg);
+                    } else {
+                        pill_badge(ui, tr!("status_ready"), p.success, p.success_bg);
                     }
-                    if ui.small_button(tr!("btn.clear_log")).clicked() {
-                        self.state.logs.clear();
-                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button(tr!("btn.clear_log")).clicked() {
+                            self.state.logs.clear();
+                            self.state.last_status_message.clear();
+                        }
+                        let issues = self.state.issue_log_count();
+                        let log_lbl = if issues > 0 {
+                            format!("{} ({issues})", tr!("btn.toggle_log"))
+                        } else {
+                            tr!("btn.toggle_log").to_owned()
+                        };
+                        if ui
+                            .selectable_label(self.state.show_logs, log_lbl)
+                            .clicked()
+                        {
+                            self.state.show_logs = !self.state.show_logs;
+                        }
+                    });
                 });
 
                 if self.state.show_logs {
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt("log_drawer")
-                        .stick_to_bottom(true)
+                    ui.add_space(6.0);
+                    Frame::new()
+                        .fill(p.sub_card_bg)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(10, 8))
                         .show(ui, |ui| {
-                            for entry in &self.state.logs {
-                                let col = match entry.level {
-                                    LogLevel::Info => ui.visuals().text_color(),
-                                    LogLevel::Warn => egui::Color32::from_rgb(240, 190, 80),
-                                    LogLevel::Error => egui::Color32::from_rgb(245, 95, 95),
-                                    LogLevel::Success => egui::Color32::from_rgb(80, 215, 145),
-                                };
-                                ui.colored_label(col, &entry.text);
-                            }
+                            ui.set_min_width(ui.available_width());
+                            egui::ScrollArea::vertical()
+                                .id_salt("log_drawer")
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    for entry in &self.state.logs {
+                                        let (tag, fg, bg) = match entry.level {
+                                            LogLevel::Info => ("INFO", p.info, p.info_bg),
+                                            LogLevel::Warn => ("WARN", p.warn, p.warn_bg),
+                                            LogLevel::Error => ("ERR", p.error, p.error_bg),
+                                            LogLevel::Success => ("OK", p.success, p.success_bg),
+                                        };
+                                        ui.horizontal(|ui| {
+                                            pill_badge(ui, tag, fg, bg);
+                                            let msg = if entry.repeat > 1 {
+                                                format!("{}  (×{})", entry.text, entry.repeat)
+                                            } else {
+                                                entry.text.clone()
+                                            };
+                                            let txt_col = if entry.level == LogLevel::Info {
+                                                p.text_primary
+                                            } else {
+                                                fg
+                                            };
+                                            ui.label(RichText::new(msg).size(12.5).color(txt_col));
+                                        });
+                                    }
+                                });
                         });
                 }
             });
 
         // Active Tab Main Content
-        egui::CentralPanel::default().show(ui, |ui| match self.state.active_tab {
-            ActiveTab::Sizing => panels::sizing::show(ui, &ctx, &mut self.state, &self.tx),
-            ActiveTab::Arm => panels::arm::show(ui, &mut self.state),
-            ActiveTab::MorphAlias => panels::morph_alias::show(ui, &mut self.state),
-            ActiveTab::Camera => panels::camera::show(ui, &mut self.state),
-            ActiveTab::Preview => panels::preview::show(ui, &ctx, &mut self.state, &self.tx),
-            ActiveTab::BatchTools => {
-                panels::batch_tools::show(ui, &ctx, &mut self.state, &self.tx, &mut self.cancel_token)
-            }
-        });
+        let content_frame = Frame::new()
+            .fill(p.canvas_bg)
+            .inner_margin(Margin::symmetric(18, 14));
+
+        egui::CentralPanel::default()
+            .frame(content_frame)
+            .show(ui, |ui| match self.state.active_tab {
+                ActiveTab::Sizing => panels::sizing::show(ui, &ctx, &mut self.state, &p, &self.tx),
+                ActiveTab::Arm => panels::arm::show(ui, &ctx, &mut self.state, &p, &self.tx),
+                ActiveTab::MorphAlias => panels::morph_alias::show(ui, &mut self.state, &p),
+                ActiveTab::Camera => panels::camera::show(ui, &mut self.state, &p),
+                ActiveTab::Preview => panels::preview::show(ui, &ctx, &mut self.state, &p, &self.tx),
+                ActiveTab::BatchTools => panels::batch_tools::show(
+                    ui,
+                    &ctx,
+                    &mut self.state,
+                    &p,
+                    &self.tx,
+                    &mut self.cancel_token,
+                ),
+            });
+
+        self.draw_drag_overlay(&ctx, &p);
     }
 }
