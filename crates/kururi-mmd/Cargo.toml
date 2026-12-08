@@ -1,0 +1,14 @@
+[package]
+name = "kururi-mmd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PMX 2.0/2.1, VMD 0002, VPD, and CSV parsers/writers for MMD"
+
+[dependencies]
+byteorder.workspace = true
+csv.workspace = true
+encoding_rs.workspace = true
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true

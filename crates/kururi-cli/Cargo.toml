@@ -1,0 +1,21 @@
+[package]
+name = "kururi-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line interface for Kururi MMD motion sizing"
+
+[[bin]]
+name = "kururi"
+path = "src/main.rs"
+
+[dependencies]
+kururi-mmd.workspace = true
+kururi-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+indicatif.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

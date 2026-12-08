@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kururi-mmd",
+    "crates/kururi-core",
+    "crates/kururi-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+kururi-mmd = { path = "crates/kururi-mmd" }
+kururi-core = { path = "crates/kururi-core" }
+
+glam = { version = "0.34", features = ["serde"] }
+rayon = "1.12"
+smallvec = "1.16"
+encoding_rs = "0.8"
+byteorder = "1.5"
+serde = { version = "1.0", features = ["derive"] }
+toml = "1.2"
+serde_json = "1.0"
+csv = "1.4"
+thiserror = "2.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4.6", features = ["derive"] }
+indicatif = "0.18"
+criterion = "0.8"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
