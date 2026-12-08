@@ -32,6 +32,7 @@ pub enum PreviewMode {
 /// Lightweight metadata extracted asynchronously from a PMX model.
 #[derive(Debug, Clone)]
 pub struct LoadedModelMeta {
+    pub source_path: String,
     pub name: String,
     pub proportions: ModelProportions,
     pub can_arm_sizing: bool,
@@ -43,6 +44,7 @@ pub struct LoadedModelMeta {
 /// Lightweight metadata extracted asynchronously from a VMD/VPD motion.
 #[derive(Debug, Clone)]
 pub struct LoadedMotionMeta {
+    pub source_path: String,
     pub model_name: String,
     pub bone_frames: usize,
     pub morph_frames: usize,
@@ -125,6 +127,31 @@ impl Default for DatasetUiState {
 }
 
 impl DatasetUiState {
+    /// Clears cached model/motion metadata whenever the corresponding path text was cleared or edited.
+    pub fn sync_metadata_with_paths(&mut self) {
+        if self
+            .motion_meta
+            .as_ref()
+            .is_some_and(|m| m.source_path != self.motion_path.trim())
+        {
+            self.motion_meta = None;
+        }
+        if self
+            .source_meta
+            .as_ref()
+            .is_some_and(|m| m.source_path != self.source_model_path.trim())
+        {
+            self.source_meta = None;
+        }
+        if self
+            .target_meta
+            .as_ref()
+            .is_some_and(|m| m.source_path != self.target_model_path.trim())
+        {
+            self.target_meta = None;
+        }
+    }
+
     /// Suggests `<stem>_sized.vmd` automatically when `output_path` is empty.
     pub fn autofill_output(&mut self) {
         if self.output_path.trim().is_empty() && !self.motion_path.trim().is_empty() {
@@ -590,5 +617,27 @@ mod tests {
         assert_eq!(state.logs.len(), 1);
         assert_eq!(state.logs[0].repeat, 3);
         assert_eq!(state.issue_log_count(), 3);
+    }
+
+    #[test]
+    fn clearing_paths_clears_stale_metadata_badges() {
+        let mut ds = DatasetUiState {
+            motion_path: "dance.vmd".into(),
+            motion_meta: Some(LoadedMotionMeta {
+                source_path: "dance.vmd".into(),
+                model_name: "Miku".into(),
+                bone_frames: 10,
+                morph_frames: 2,
+                last_frame: 100,
+                morph_names: vec![],
+            }),
+            ..Default::default()
+        };
+        ds.sync_metadata_with_paths();
+        assert!(ds.motion_meta.is_some());
+
+        ds.motion_path.clear();
+        ds.sync_metadata_with_paths();
+        assert!(ds.motion_meta.is_none());
     }
 }

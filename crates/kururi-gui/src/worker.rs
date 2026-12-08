@@ -153,6 +153,7 @@ pub fn spawn_inspect_pmx(
     ctx: egui::Context,
 ) {
     thread::spawn(move || {
+        let source_path = path.to_string_lossy().into_owned();
         let res = PmxModel::from_file(&path)
             .map(|pmx| {
                 let aliases = BoneAliasResolver::with_custom(&Default::default());
@@ -184,8 +185,20 @@ pub fn spawn_inspect_pmx(
                     .map(|&s| s.to_owned())
                     .collect();
 
+                let fallback_name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_owned();
+                let name = if pmx.header.name.trim().is_empty() {
+                    fallback_name
+                } else {
+                    pmx.header.name.clone()
+                };
+
                 LoadedModelMeta {
-                    name: pmx.header.name.clone(),
+                    source_path,
+                    name,
                     proportions: rig.proportions,
                     can_arm_sizing: rig.can_arm_sizing,
                     static_rigidbodies: rig.rigidbodies.iter().map(|r| r.name.clone()).collect(),
@@ -213,13 +226,27 @@ pub fn spawn_inspect_motion(
     ctx: egui::Context,
 ) {
     thread::spawn(move || {
+        let source_path = path.to_string_lossy().into_owned();
+        let fallback_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_owned();
         let res = load_motion_file(&path)
-            .map(|m| LoadedMotionMeta {
-                model_name: m.model_name.clone(),
-                bone_frames: m.bone_frame_count(),
-                morph_frames: m.morph_frame_count(),
-                last_frame: m.last_frame(),
-                morph_names: m.morphs.keys().cloned().collect(),
+            .map(|m| {
+                let model_name = if m.model_name.trim().is_empty() {
+                    fallback_name
+                } else {
+                    m.model_name.clone()
+                };
+                LoadedMotionMeta {
+                    source_path,
+                    model_name,
+                    bone_frames: m.bone_frame_count(),
+                    morph_frames: m.morph_frame_count(),
+                    last_frame: m.last_frame(),
+                    morph_names: m.morphs.keys().cloned().collect(),
+                }
             })
             .map_err(|e| e.localized(locale));
 

@@ -102,6 +102,9 @@ pub fn show(
                 true,
             );
 
+            // Keep inspected metadata badges strictly in sync with current path text
+            ds.sync_metadata_with_paths();
+
             // Live inspected metadata summary badges
             if ds.motion_meta.is_some() || ds.source_meta.is_some() || ds.target_meta.is_some() {
                 ui.add_space(6.0);

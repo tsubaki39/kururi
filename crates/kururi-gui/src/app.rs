@@ -4,6 +4,7 @@ use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke
 use kururi_core::{CancellationToken, Locale, SizingJobConfig};
 
 use crate::fonts::configure_cjk_fonts;
+use crate::load_logo_rgba;
 use crate::panels::{self, danger_button, pill_badge, primary_button};
 use crate::state::{ActiveTab, AppState, LogLevel};
 use crate::theme::{Palette, apply_kururi_theme};
@@ -12,6 +13,7 @@ use crate::worker::{UiEvent, spawn_inspect_motion, spawn_inspect_pmx, spawn_sizi
 pub struct KururiApp {
     state: AppState,
     synced_locale: Locale,
+    logo_texture: Option<egui::TextureHandle>,
     tx: Sender<UiEvent>,
     rx: Receiver<UiEvent>,
     cancel_token: CancellationToken,
@@ -27,6 +29,15 @@ impl KururiApp {
         state.dark_mode = matches!(cc.egui_ctx.system_theme(), Some(egui::Theme::Dark));
         apply_kururi_theme(&cc.egui_ctx, state.dark_mode);
 
+        let logo_texture = load_logo_rgba().map(|(rgba, w, h)| {
+            let color_img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            cc.egui_ctx.load_texture(
+                "kururi_brand_logo",
+                color_img,
+                egui::TextureOptions::LINEAR,
+            )
+        });
+
         if let Some(font_path) = configure_cjk_fonts(&cc.egui_ctx) {
             state.push_log(
                 LogLevel::Info,
@@ -40,6 +51,7 @@ impl KururiApp {
         Self {
             state,
             synced_locale: locale,
+            logo_texture,
             tx,
             rx,
             cancel_token: CancellationToken::new(),
@@ -154,10 +166,17 @@ impl KururiApp {
                             ),
                         );
                         if let Some(ds) = self.state.datasets.get_mut(dataset_idx) {
-                            if is_target {
-                                ds.target_meta = Some(meta);
+                            let expected = if is_target {
+                                ds.target_model_path.trim()
                             } else {
-                                ds.source_meta = Some(meta);
+                                ds.source_model_path.trim()
+                            };
+                            if expected == meta.source_path {
+                                if is_target {
+                                    ds.target_meta = Some(meta);
+                                } else {
+                                    ds.source_meta = Some(meta);
+                                }
                             }
                         }
                     }
@@ -183,7 +202,9 @@ impl KururiApp {
                                 last = meta.last_frame
                             ),
                         );
-                        if let Some(ds) = self.state.datasets.get_mut(dataset_idx) {
+                        if let Some(ds) = self.state.datasets.get_mut(dataset_idx)
+                            && ds.motion_path.trim() == meta.source_path
+                        {
                             ds.motion_meta = Some(meta);
                         }
                     }
@@ -338,6 +359,9 @@ impl eframe::App for KururiApp {
         let ctx = ui.ctx().clone();
         self.drain_events();
         self.handle_dropped_files(&ctx);
+        for ds in &mut self.state.datasets {
+            ds.sync_metadata_with_paths();
+        }
 
         if self.synced_locale != self.state.locale {
             rust_i18n::set_locale(self.state.locale.code());
@@ -357,14 +381,21 @@ impl eframe::App for KururiApp {
             .frame(top_frame)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    // Brand emblem + title
-                    Frame::new()
-                        .fill(p.accent)
-                        .corner_radius(CornerRadius::same(7))
-                        .inner_margin(Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("K").strong().size(14.0).color(Color32::WHITE));
-                        });
+                    // Brand logo + title
+                    if let Some(tex) = &self.logo_texture {
+                        ui.add(egui::Image::new((tex.id(), Vec2::splat(26.0))))
+                            .on_hover_text(tr!("app_title"));
+                    } else {
+                        Frame::new()
+                            .fill(p.accent)
+                            .corner_radius(CornerRadius::same(7))
+                            .inner_margin(Margin::symmetric(8, 3))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("K").strong().size(14.0).color(Color32::WHITE),
+                                );
+                            });
+                    }
                     ui.label(
                         RichText::new("Kururi")
                             .strong()
