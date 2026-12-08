@@ -73,14 +73,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn candidate_cjk_font_paths_are_non_empty() {
+        assert!(!candidate_cjk_font_paths().is_empty());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
     fn finds_system_cjk_font_on_windows() {
-        #[cfg(target_os = "windows")]
-        {
-            let found = find_system_cjk_font();
-            assert!(
-                found.is_some(),
-                "expected at least one standard Windows CJK font in C:\\Windows\\Fonts"
-            );
-        }
+        let found = find_system_cjk_font();
+        assert!(
+            found.is_some(),
+            "expected at least one standard Windows CJK font in C:\\Windows\\Fonts"
+        );
     }
 }
