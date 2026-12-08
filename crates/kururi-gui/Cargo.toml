@@ -1,0 +1,21 @@
+[package]
+name = "kururi-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native cross-platform desktop GUI for Kururi MMD motion sizing"
+
+[[bin]]
+name = "kururi-gui"
+path = "src/main.rs"
+
+[dependencies]
+kururi-mmd.workspace = true
+kururi-core.workspace = true
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
