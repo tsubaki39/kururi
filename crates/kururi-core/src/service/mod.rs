@@ -16,7 +16,6 @@ use tracing::info;
 use crate::bone_alias::BoneAliasResolver;
 use crate::config::{CancellationToken, ProgressReporter, SizingJobConfig};
 use crate::error::{CoreError, Result};
-use crate::i18n::{Msg, text};
 use crate::rig::{ModelProportions, SizingRig};
 use crate::service::arm_alignment::{AlignmentDataset, AlignmentStats, execute_arm_alignment};
 use crate::service::arm_avoidance::{AvoidanceStats, execute_arm_avoidance};
@@ -208,7 +207,7 @@ impl<'a> SizingPipeline<'a> {
 
     fn run_inner(&self) -> Result<SizingReport> {
         let start = Instant::now();
-        let locale = self.config.locale;
+        let loc = self.config.locale.code();
         let total_stages = 9usize;
         let camera_only = self
             .config
@@ -217,12 +216,14 @@ impl<'a> SizingPipeline<'a> {
             .is_some_and(|c| c.camera_only);
 
         if self.config.datasets.is_empty() {
-            return Err(CoreError::Config("at least one dataset is required".into()));
+            return Err(CoreError::Config(
+                rust_i18n::t!("err.dataset_required", locale = loc).into_owned(),
+            ));
         }
 
         // Stage 1: Load models & motions
         self.progress
-            .on_stage(text(locale, Msg::StageLoad), 0, total_stages);
+            .on_stage(&rust_i18n::t!("stage.load", locale = loc), 0, total_stages);
         self.check_cancel()?;
 
         struct LoadedDataset {
@@ -289,14 +290,17 @@ impl<'a> SizingPipeline<'a> {
 
         if !camera_only {
             // Stage 2: Compute single/multi-character leg ratios
-            self.progress
-                .on_stage(text(locale, Msg::StageLegRatio), 1, total_stages);
+            self.progress.on_stage(
+                &rust_i18n::t!("stage.leg_ratio", locale = loc),
+                1,
+                total_stages,
+            );
             self.check_cancel()?;
             finalize_group_leg_ratios(&mut ratios, self.config.leg.move_correction_ratio);
 
             // Stage 3: Move sizing
             self.progress
-                .on_stage(text(locale, Msg::StageMove), 2, total_stages);
+                .on_stage(&rust_i18n::t!("stage.move", locale = loc), 2, total_stages);
             self.check_cancel()?;
             for (idx, item) in loaded.iter_mut().enumerate() {
                 let leg_off = self
@@ -316,14 +320,20 @@ impl<'a> SizingPipeline<'a> {
             }
 
             // Stage 4: Stance sizing (incl. twist dispersion)
-            self.progress
-                .on_stage(text(locale, Msg::StageStance), 3, total_stages);
+            self.progress.on_stage(
+                &rust_i18n::t!("stage.stance", locale = loc),
+                3,
+                total_stages,
+            );
             self.check_cancel()?;
             for (idx, item) in loaded.iter_mut().enumerate() {
                 let ds_cfg = &self.config.datasets[idx];
                 if ds_cfg.stance.twist_dispersion {
-                    self.progress
-                        .on_stage(text(locale, Msg::StageTwist), 3, total_stages);
+                    self.progress.on_stage(
+                        &rust_i18n::t!("stage.twist", locale = loc),
+                        3,
+                        total_stages,
+                    );
                 }
                 stance_results[idx] = execute_stance_sizing(
                     &item.org_rig,
@@ -337,8 +347,11 @@ impl<'a> SizingPipeline<'a> {
             }
 
             // Stage 5: Rigid-body arm avoidance
-            self.progress
-                .on_stage(text(locale, Msg::StageArmAvoidance), 4, total_stages);
+            self.progress.on_stage(
+                &rust_i18n::t!("stage.arm_avoidance", locale = loc),
+                4,
+                total_stages,
+            );
             self.check_cancel()?;
             for (idx, item) in loaded.iter_mut().enumerate() {
                 let ds_cfg = &self.config.datasets[idx];
@@ -353,8 +366,11 @@ impl<'a> SizingPipeline<'a> {
             }
 
             // Stage 6: Cross-character wrist / finger / floor alignment
-            self.progress
-                .on_stage(text(locale, Msg::StageArmAlignment), 5, total_stages);
+            self.progress.on_stage(
+                &rust_i18n::t!("stage.arm_alignment", locale = loc),
+                5,
+                total_stages,
+            );
             self.check_cancel()?;
             if self.config.arm_alignment.enabled {
                 let mut align_views: Vec<AlignmentDataset<'_>> = loaded
@@ -378,8 +394,11 @@ impl<'a> SizingPipeline<'a> {
         }
 
         // Stage 7: Camera retargeting (single or multi-model)
-        self.progress
-            .on_stage(text(locale, Msg::StageCamera), 6, total_stages);
+        self.progress.on_stage(
+            &rust_i18n::t!("stage.camera", locale = loc),
+            6,
+            total_stages,
+        );
         self.check_cancel()?;
 
         let mut camera_report = None;
@@ -401,15 +420,19 @@ impl<'a> SizingPipeline<'a> {
                 .collect();
             let rep = execute_camera_sizing(&cam_views, &mut cam_motion, cam_cfg);
             if rep.keyframes_processed == 0 {
-                self.progress.on_warning(text(locale, Msg::CameraSkipped));
+                self.progress
+                    .on_warning(&rust_i18n::t!("warn.camera_skipped", locale = loc));
             }
             camera_report = Some(rep);
             sized_camera_motion = Some((cam_cfg.output.clone(), cam_motion));
         }
 
         // Stage 8: Morph remapping
-        self.progress
-            .on_stage(text(locale, Msg::StageMorph), 7, total_stages);
+        self.progress.on_stage(
+            &rust_i18n::t!("stage.morph", locale = loc),
+            7,
+            total_stages,
+        );
         self.check_cancel()?;
         if !camera_only {
             for (idx, item) in loaded.iter_mut().enumerate() {
@@ -419,8 +442,11 @@ impl<'a> SizingPipeline<'a> {
         }
 
         // Stage 9: Write outputs
-        self.progress
-            .on_stage(text(locale, Msg::StageWrite), 8, total_stages);
+        self.progress.on_stage(
+            &rust_i18n::t!("stage.write", locale = loc),
+            8,
+            total_stages,
+        );
         self.check_cancel()?;
 
         let mut reports = Vec::with_capacity(loaded.len());
@@ -437,7 +463,7 @@ impl<'a> SizingPipeline<'a> {
 
             let mut warnings = Vec::new();
             if stance_results[idx].arm_sizing_skipped {
-                let w = text(locale, Msg::ArmSizingSkipped).to_string();
+                let w = rust_i18n::t!("warn.arm_sizing_skipped", locale = loc).into_owned();
                 self.progress.on_warning(&w);
                 warnings.push(w);
             }
@@ -473,8 +499,11 @@ impl<'a> SizingPipeline<'a> {
             cam_motion.to_file(&cam_out)?;
         }
 
-        self.progress
-            .on_stage(text(locale, Msg::SizingDone), total_stages, total_stages);
+        self.progress.on_stage(
+            &rust_i18n::t!("stage.done", locale = loc),
+            total_stages,
+            total_stages,
+        );
 
         Ok(SizingReport {
             elapsed: start.elapsed(),

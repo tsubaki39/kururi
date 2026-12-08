@@ -1,0 +1,24 @@
+[stage]
+load = "Loading PMX models and motion data..."
+leg_ratio = "Computing leg proportions and movement ratios..."
+move = "Running movement scaling and center/leg IK offsets..."
+stance = "Running full-body stance retargeting..."
+twist = "Running arm and wrist twist dispersion..."
+arm_avoidance = "Running arm rigid-body collision avoidance..."
+arm_alignment = "Running wrist, finger, floor, and multi-character alignment..."
+camera = "Running single/multi-model camera retargeting..."
+morph = "Applying morph mappings and weight scaling..."
+write = "Writing retargeted VMD output..."
+done = "Motion sizing completed"
+
+[warn]
+arm_sizing_skipped = "Skipping arm stance and twist dispersion because standard arm bones are missing"
+camera_skipped = "Skipping camera retargeting because no valid framing anchors were found"
+
+[err]
+mmd = "MMD format error: %{err}"
+io = "I/O error: %{err}"
+config = "Configuration error: %{msg}"
+missing_bone = "Missing required bone '%{bone}' in model '%{model}'"
+cancelled = "Sizing operation cancelled"
+dataset_required = "at least one dataset is required"

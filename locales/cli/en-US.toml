@@ -1,0 +1,46 @@
+warn_prefix = "[WARN]"
+yes = "Yes"
+no = "No"
+
+[err]
+load_config = "failed to load config %{path}"
+load_batch = "failed to load batch config %{path}"
+flag_required = "%{flag} is required when --config is not provided"
+csv_input_required = "at least one of --bone, --morph, or --camera must be specified"
+unsupported_ext = "unsupported extension '.%{ext}' (expected .pmx, .vmd, or .vpd)"
+aspect_invalid = "invalid aspect ratio (expected e.g. 16:9, 9:16, or positive float)"
+
+[size]
+done = "Done in %{secs}s (%{count} dataset(s)):"
+dataset = "  [#%{no}] -> %{out} | ratios=(xz:%{xz}, y:%{y}) | bones=%{bf} morphs=%{mf} | avoid=%{av} | passes=[%{passes}]"
+alignment = "  Alignment: %{frames} frames (wrist=%{wrist}, finger=%{finger}, floor=%{floor})"
+camera = "  Camera: %{keys} keyframes processed (%{copied} static copied, %{refined} refined)"
+
+[camera]
+done = "Camera done in %{secs}s -> %{out} (%{keys} keyframes, %{copied} static copied, %{refined} refined)"
+
+[batch]
+start = "Running %{total} batch job(s)..."
+job_done = "Job %{idx}/%{total} finished in %{secs}s (%{outputs} output(s))"
+
+[csv]
+wrote_bone = "Wrote %{count} bone frames -> %{path}"
+wrote_morph = "Wrote %{count} morph frames -> %{path}"
+wrote_camera = "Wrote %{count} camera frames -> %{path}"
+loaded_bone = "Loaded %{count} bone frames from %{path}"
+loaded_morph = "Loaded %{count} morph frames from %{path}"
+loaded_camera = "Loaded %{count} camera frames from %{path}"
+wrote_vmd = "Wrote VMD -> %{path}"
+
+[config]
+generated = "Generated config template -> %{path}"
+
+[inspect]
+pmx_header = "PMX Model: %{name} (%{en_name})"
+pmx_counts = "  Version: %{ver} | Vertices: %{verts} | Bones: %{bones} | Morphs: %{morphs} | RigidBodies: %{rbs}"
+pmx_proportions = "  Proportions: height=%{h}, face=%{face}, heads_tall=%{heads}, leg_len=%{leg}, leg_y=%{leg_y}"
+pmx_arm_ok = "  Arm Sizing Supported: %{val}"
+pmx_bones_all = "  Standard Bones: All present"
+pmx_bones_missing = "  Missing Standard Bones (%{count}): %{list}"
+motion_header = "Motion (%{ext}) — Model: %{model}"
+motion_stats = "  Bone tracks: %{btracks} (%{bframes} frames) | Morph tracks: %{mtracks} (%{mframes} frames) | Camera frames: %{cframes} | Last frame: %{last}"

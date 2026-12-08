@@ -8,8 +8,8 @@ use kururi_core::service::leg_ratio::{compute_raw_leg_ratios, finalize_group_leg
 use kururi_core::service::move_service::execute_move_sizing;
 use kururi_core::service::stance::execute_stance_sizing;
 use kururi_core::{
-    BoneAliasResolver, CancellationToken, ProgressReporter, SizingJobConfig, SizingPipeline,
-    SizingReport, SizingRig, load_motion_file,
+    BoneAliasResolver, CancellationToken, Locale, ProgressReporter, SizingJobConfig,
+    SizingPipeline, SizingReport, SizingRig, load_motion_file,
 };
 use kururi_mmd::csv_io::{
     CsvEncoding, read_bones_csv, read_cameras_csv, read_morphs_csv, write_bones_csv,
@@ -17,7 +17,7 @@ use kururi_mmd::csv_io::{
 };
 use kururi_mmd::{PmxModel, VmdMotion};
 
-use crate::state::{LoadedModelMeta, LoadedMotionMeta, PreviewBundle};
+use crate::state::{BatchJobStatus, LoadedModelMeta, LoadedMotionMeta, PreviewBundle};
 
 /// Events sent from background worker threads back to the egui main thread.
 pub enum UiEvent {
@@ -30,7 +30,7 @@ pub enum UiEvent {
     SizingFinished(Result<SizingReport, String>),
     BatchJobProgress {
         index: usize,
-        status: String,
+        status: BatchJobStatus,
     },
     BatchFinished {
         succeeded: usize,
@@ -83,7 +83,7 @@ pub fn spawn_sizing_job(
             ctx: ctx.clone(),
         };
         let pipeline = SizingPipeline::new(&cfg, &progress, cancel);
-        let res = pipeline.run().map_err(|e| e.to_string());
+        let res = pipeline.run().map_err(|e| e.localized(cfg.locale));
         let _ = tx.send(UiEvent::SizingFinished(res));
         ctx.request_repaint();
     });
@@ -92,6 +92,7 @@ pub fn spawn_sizing_job(
 /// Spawns a background batch runner executing each queued job sequentially.
 pub fn spawn_batch_jobs(
     jobs: Vec<SizingJobConfig>,
+    locale: Locale,
     cancel: CancellationToken,
     tx: Sender<UiEvent>,
     ctx: egui::Context,
@@ -99,18 +100,19 @@ pub fn spawn_batch_jobs(
     thread::spawn(move || {
         let mut succeeded = 0usize;
         let mut failed = 0usize;
-        for (idx, cfg) in jobs.into_iter().enumerate() {
+        for (idx, mut cfg) in jobs.into_iter().enumerate() {
+            cfg.locale = locale;
             if cancel.is_cancelled() {
                 let _ = tx.send(UiEvent::BatchJobProgress {
                     index: idx,
-                    status: "Cancelled".into(),
+                    status: BatchJobStatus::Cancelled,
                 });
                 failed += 1;
                 continue;
             }
             let _ = tx.send(UiEvent::BatchJobProgress {
                 index: idx,
-                status: "Running...".into(),
+                status: BatchJobStatus::Running,
             });
             ctx.request_repaint();
 
@@ -124,14 +126,14 @@ pub fn spawn_batch_jobs(
                     succeeded += 1;
                     let _ = tx.send(UiEvent::BatchJobProgress {
                         index: idx,
-                        status: format!("OK ({:.2}s)", rep.elapsed.as_secs_f64()),
+                        status: BatchJobStatus::Done(rep.elapsed.as_secs_f64()),
                     });
                 }
                 Err(e) => {
                     failed += 1;
                     let _ = tx.send(UiEvent::BatchJobProgress {
                         index: idx,
-                        status: format!("ERR: {e}"),
+                        status: BatchJobStatus::Error(e.localized(locale)),
                     });
                 }
             }
@@ -206,6 +208,7 @@ pub fn spawn_inspect_pmx(
 pub fn spawn_inspect_motion(
     dataset_idx: usize,
     path: PathBuf,
+    locale: Locale,
     tx: Sender<UiEvent>,
     ctx: egui::Context,
 ) {
@@ -218,7 +221,7 @@ pub fn spawn_inspect_motion(
                 last_frame: m.last_frame(),
                 morph_names: m.morphs.keys().cloned().collect(),
             })
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.localized(locale));
 
         let _ = tx.send(UiEvent::MotionInspected {
             dataset_idx,
@@ -236,11 +239,12 @@ pub fn spawn_preview_build(
     ctx: egui::Context,
 ) {
     thread::spawn(move || {
+        let locale = cfg.locale;
+        let loc = locale.code();
         let res = (|| -> Result<PreviewBundle, String> {
-            let ds = cfg
-                .datasets
-                .get(dataset_idx)
-                .ok_or_else(|| "Selected character dataset does not exist.".to_owned())?;
+            let ds = cfg.datasets.get(dataset_idx).ok_or_else(|| {
+                rust_i18n::t!("err.selected_dataset_missing", locale = loc).into_owned()
+            })?;
             let org_pmx = PmxModel::from_file(&ds.source_model).map_err(|e| e.to_string())?;
             let rep_pmx = PmxModel::from_file(&ds.target_model).map_err(|e| e.to_string())?;
             let org_aliases = BoneAliasResolver::with_custom(&ds.source_bone_aliases);
@@ -249,7 +253,7 @@ pub fn spawn_preview_build(
             let org_rig = SizingRig::from_pmx(&org_pmx, &org_aliases);
             let mut rep_rig = SizingRig::from_pmx(&rep_pmx, &rep_aliases);
 
-            let org_motion = load_motion_file(&ds.motion).map_err(|e| e.to_string())?;
+            let org_motion = load_motion_file(&ds.motion).map_err(|e| e.localized(locale))?;
             let mut rep_motion = org_motion.clone();
 
             let mut ratios = [compute_raw_leg_ratios(&org_rig, &rep_rig)];
@@ -299,17 +303,38 @@ pub fn spawn_preview_build(
     });
 }
 
+fn format_csv_summary(
+    loc: &str,
+    bones: Option<usize>,
+    morphs: Option<usize>,
+    cameras: Option<usize>,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(n) = bones {
+        parts.push(rust_i18n::t!("csv.part_bones", locale = loc, n = n).into_owned());
+    }
+    if let Some(n) = morphs {
+        parts.push(rust_i18n::t!("csv.part_morphs", locale = loc, n = n).into_owned());
+    }
+    if let Some(n) = cameras {
+        parts.push(rust_i18n::t!("csv.part_cameras", locale = loc, n = n).into_owned());
+    }
+    parts.join(&rust_i18n::t!("sep", locale = loc))
+}
+
 /// Runs VMD -> CSV export on a background thread.
 pub fn spawn_vmd_to_csv(
     input: PathBuf,
     out_dir: PathBuf,
     use_sjis: bool,
+    locale: Locale,
     tx: Sender<UiEvent>,
     ctx: egui::Context,
 ) {
     thread::spawn(move || {
+        let loc = locale.code();
         let res = (|| -> Result<String, String> {
-            let motion = load_motion_file(&input).map_err(|e| e.to_string())?;
+            let motion = load_motion_file(&input).map_err(|e| e.localized(locale))?;
             std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let stem = input
                 .file_stem()
@@ -320,27 +345,32 @@ pub fn spawn_vmd_to_csv(
             } else {
                 CsvEncoding::Utf8
             };
-            let mut summary = Vec::new();
-            if motion.bone_frame_count() > 0 {
+            let bones = if motion.bone_frame_count() > 0 {
                 let p = out_dir.join(format!("{stem}_bones.csv"));
-                let n = write_bones_csv(&motion, &p, enc).map_err(|e| e.to_string())?;
-                summary.push(format!("{n} bones"));
-            }
-            if motion.morph_frame_count() > 0 {
+                Some(write_bones_csv(&motion, &p, enc).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let morphs = if motion.morph_frame_count() > 0 {
                 let p = out_dir.join(format!("{stem}_morphs.csv"));
-                let n = write_morphs_csv(&motion, &p, enc).map_err(|e| e.to_string())?;
-                summary.push(format!("{n} morphs"));
-            }
-            if !motion.cameras.is_empty() {
+                Some(write_morphs_csv(&motion, &p, enc).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let cameras = if !motion.cameras.is_empty() {
                 let p = out_dir.join(format!("{stem}_cameras.csv"));
-                let n = write_cameras_csv(&motion, &p, enc).map_err(|e| e.to_string())?;
-                summary.push(format!("{n} cameras"));
-            }
-            Ok(format!(
-                "Exported CSV ({}) -> {}",
-                summary.join(", "),
-                out_dir.display()
-            ))
+                Some(write_cameras_csv(&motion, &p, enc).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let summary = format_csv_summary(loc, bones, morphs, cameras);
+            Ok(rust_i18n::t!(
+                "csv.exported",
+                locale = loc,
+                summary = summary,
+                path = out_dir.display()
+            )
+            .into_owned())
         })();
         let _ = tx.send(UiEvent::ToolFinished(res));
         ctx.request_repaint();
@@ -353,37 +383,46 @@ pub fn spawn_csv_to_vmd(
     morph_csv: Option<PathBuf>,
     camera_csv: Option<PathBuf>,
     output_vmd: PathBuf,
+    locale: Locale,
     tx: Sender<UiEvent>,
     ctx: egui::Context,
 ) {
     thread::spawn(move || {
+        let loc = locale.code();
         let res = (|| -> Result<String, String> {
             let mut motion = VmdMotion {
                 model_name: "Kururi Model".into(),
                 ..Default::default()
             };
-            let mut parts = Vec::new();
-            if let Some(p) = bone_csv {
-                let n = read_bones_csv(&p, &mut motion).map_err(|e| e.to_string())?;
-                parts.push(format!("{n} bones"));
-            }
-            if let Some(p) = morph_csv {
-                let n = read_morphs_csv(&p, &mut motion).map_err(|e| e.to_string())?;
-                parts.push(format!("{n} morphs"));
-            }
-            if let Some(p) = camera_csv {
-                let n = read_cameras_csv(&p, &mut motion).map_err(|e| e.to_string())?;
-                parts.push(format!("{n} cameras"));
-            }
-            if parts.is_empty() {
-                return Err("Specify at least one CSV input file.".into());
+            let bones = if let Some(p) = bone_csv {
+                Some(read_bones_csv(&p, &mut motion).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let morphs = if let Some(p) = morph_csv {
+                Some(read_morphs_csv(&p, &mut motion).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let cameras = if let Some(p) = camera_csv {
+                Some(read_cameras_csv(&p, &mut motion).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            if bones.is_none() && morphs.is_none() && cameras.is_none() {
+                return Err(
+                    rust_i18n::t!("err.csv_at_least_one_input", locale = loc).into_owned(),
+                );
             }
             motion.to_file(&output_vmd).map_err(|e| e.to_string())?;
-            Ok(format!(
-                "Compiled VMD ({}) -> {}",
-                parts.join(", "),
-                output_vmd.display()
-            ))
+            let summary = format_csv_summary(loc, bones, morphs, cameras);
+            Ok(rust_i18n::t!(
+                "csv.compiled",
+                locale = loc,
+                summary = summary,
+                path = output_vmd.display()
+            )
+            .into_owned())
         })();
         let _ = tx.send(UiEvent::ToolFinished(res));
         ctx.request_repaint();

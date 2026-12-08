@@ -1,22 +1,21 @@
 use std::path::Path;
 
-use crate::i18n_ui::UiText;
 use crate::panels::file_picker_row;
 use crate::state::AppState;
 
-pub fn show(ui: &mut egui::Ui, state: &mut AppState, t: &UiText) {
+pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.checkbox(&mut state.camera_enabled, t.lbl_camera_enable);
+            ui.checkbox(&mut state.camera_enabled, tr!("camera.enable"));
             ui.add_enabled_ui(state.camera_enabled, |ui| {
-                ui.checkbox(&mut state.camera_only, t.lbl_camera_only);
+                ui.checkbox(&mut state.camera_only, tr!("camera.only"));
 
                 if let Some(p) = file_picker_row(
                     ui,
-                    t.lbl_camera_input,
+                    tr!("camera.input"),
                     &mut state.camera_input_path,
-                    t.btn_browse,
-                    "Camera VMD",
+                    tr!("btn.browse"),
+                    tr!("flt.camera_vmd"),
                     &["vmd"],
                     false,
                 ) && state.camera_output_path.trim().is_empty()
@@ -28,17 +27,17 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, t: &UiText) {
 
                 let _ = file_picker_row(
                     ui,
-                    t.lbl_camera_output,
+                    tr!("camera.output"),
                     &mut state.camera_output_path,
-                    t.btn_browse,
-                    "Camera VMD",
+                    tr!("btn.browse"),
+                    tr!("flt.camera_vmd"),
                     &["vmd"],
                     true,
                 );
 
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(t.lbl_camera_aspect);
+                    ui.label(tr!("camera.aspect"));
                     if ui
                         .selectable_label((state.camera_aspect_ratio - 16.0 / 9.0).abs() < 0.01, "16:9")
                         .clicked()
@@ -65,16 +64,16 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, t: &UiText) {
                 });
 
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut state.camera_limit_enabled, t.lbl_camera_limit_enable);
+                    ui.checkbox(&mut state.camera_limit_enabled, tr!("camera.limit_enable"));
                     ui.add_enabled(
                         state.camera_limit_enabled,
                         egui::Slider::new(&mut state.camera_limit_value, 1.0..=4.9)
                             .step_by(0.1)
-                            .text(t.lbl_camera_limit),
+                            .text(tr!("camera.limit")),
                     );
                 });
 
-                ui.checkbox(&mut state.camera_refine_vertical, t.lbl_camera_refine);
+                ui.checkbox(&mut state.camera_refine_vertical, tr!("camera.refine"));
             });
         });
 
@@ -82,32 +81,32 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, t: &UiText) {
 
         // Per-character camera overrides
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.strong(t.lbl_camera_per_char);
+            ui.strong(tr!("camera.per_char"));
             for (idx, ds) in state.datasets.iter_mut().enumerate() {
                 ui.separator();
-                ui.label(format!("{} #{}", t.lbl_character, idx + 1));
+                ui.label(format!("{} #{}", tr!("sizing.character"), idx + 1));
                 let _ = file_picker_row(
                     ui,
-                    t.lbl_camera_src_model,
+                    tr!("camera.src_model"),
                     &mut ds.camera_source_model_path,
-                    t.btn_browse,
-                    "PMX Model",
+                    tr!("btn.browse"),
+                    tr!("flt.pmx_model"),
                     &["pmx"],
                     false,
                 );
                 if state.camera_only {
                     let _ = file_picker_row(
                         ui,
-                        t.lbl_camera_target_motion,
+                        tr!("camera.target_motion"),
                         &mut ds.target_motion_path,
-                        t.btn_browse,
-                        "Target VMD",
+                        tr!("btn.browse"),
+                        tr!("flt.target_vmd"),
                         &["vmd", "vpd"],
                         false,
                     );
                 }
                 ui.horizontal(|ui| {
-                    ui.label(t.lbl_camera_offset_y);
+                    ui.label(tr!("camera.offset_y"));
                     ui.add(egui::Slider::new(&mut ds.camera_offset_y, -5.0..=5.0).step_by(0.1));
                 });
             }

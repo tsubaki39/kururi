@@ -1,6 +1,8 @@
+rust_i18n::i18n!("../../locales/cli", fallback = "en-US");
+
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use indicatif::{ProgressBar, ProgressStyle};
 use kururi_core::{
@@ -13,6 +15,7 @@ use kururi_mmd::csv_io::{
     CsvEncoding, read_bones_csv, read_cameras_csv, read_morphs_csv, write_bones_csv,
     write_cameras_csv, write_morphs_csv,
 };
+use rust_i18n::t;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
@@ -240,7 +243,7 @@ struct CliProgress {
 
 impl CliProgress {
     fn new() -> Self {
-        let bar = ProgressBar::new(6);
+        let bar = ProgressBar::new(9);
         let style = ProgressStyle::with_template(
             "{spinner:.cyan} [{elapsed_precise}] [{bar:30.cyan/blue}] {pos}/{len} {msg}",
         )
@@ -263,13 +266,14 @@ impl ProgressReporter for CliProgress {
     }
 
     fn on_warning(&self, message: &str) {
-        self.bar.println(format!("[WARN] {message}"));
+        self.bar.println(format!("{} {message}", t!("warn_prefix")));
     }
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let locale = Locale::parse(&cli.lang).unwrap_or(Locale::ZhCn);
+    rust_i18n::set_locale(locale.code());
 
     let filter = if cli.verbose {
         EnvFilter::new("info,kururi_core=debug,kururi_mmd=debug")
@@ -301,14 +305,15 @@ fn main() -> Result<()> {
         } => {
             let mut job = if let Some(cfg_path) = config {
                 SizingJobConfig::from_file(&cfg_path)
-                    .with_context(|| format!("failed to load config {}", cfg_path.display()))?
+                    .map_err(|e| anyhow!(e.localized(locale)))
+                    .with_context(|| t!("err.load_config", path = cfg_path.display()))?
             } else {
                 let motion_path =
-                    motion.context("--motion is required when --config is not provided")?;
+                    motion.with_context(|| t!("err.flag_required", flag = "--motion"))?;
                 let source_path =
-                    source.context("--source is required when --config is not provided")?;
+                    source.with_context(|| t!("err.flag_required", flag = "--source"))?;
                 let target_path =
-                    target.context("--target is required when --config is not provided")?;
+                    target.with_context(|| t!("err.flag_required", flag = "--target"))?;
                 let out_path = output.unwrap_or_else(|| {
                     let stem = motion_path
                         .file_stem()
@@ -399,42 +404,54 @@ fn main() -> Result<()> {
 
             let progress = CliProgress::new();
             let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new());
-            let report = pipeline.run()?;
+            let report = pipeline.run().map_err(|e| anyhow!(e.localized(locale)))?;
             progress.finish();
 
             println!(
-                "Done in {:.3}s ({} dataset(s)):",
-                report.elapsed.as_secs_f64(),
-                report.datasets.len()
+                "{}",
+                t!(
+                    "size.done",
+                    secs = format!("{:.3}", report.elapsed.as_secs_f64()),
+                    count = report.datasets.len()
+                )
             );
             for ds in &report.datasets {
                 println!(
-                    "  [#{no}] -> {out} | ratios=(xz:{xz:.4}, y:{y:.4}) | bones={bf} morphs={mf} | avoid={av} | passes=[{passes}]",
-                    no = ds.index + 1,
-                    out = ds.output_path.display(),
-                    xz = ds.ratios.xz_ratio,
-                    y = ds.ratios.y_ratio,
-                    bf = ds.bone_frames_out,
-                    mf = ds.morph_frames_out,
-                    av = ds.avoidance.frames_adjusted,
-                    passes = ds.executed_stance_passes.join(", "),
+                    "{}",
+                    t!(
+                        "size.dataset",
+                        no = ds.index + 1,
+                        out = ds.output_path.display(),
+                        xz = format!("{:.4}", ds.ratios.xz_ratio),
+                        y = format!("{:.4}", ds.ratios.y_ratio),
+                        bf = ds.bone_frames_out,
+                        mf = ds.morph_frames_out,
+                        av = ds.avoidance.frames_adjusted,
+                        passes = ds.executed_stance_passes.join(", ")
+                    )
                 );
             }
             if report.alignment.frames_adjusted > 0 {
                 println!(
-                    "  Alignment: {} frames (wrist={}, finger={}, floor={})",
-                    report.alignment.frames_adjusted,
-                    report.alignment.wrist_contacts,
-                    report.alignment.finger_contacts,
-                    report.alignment.floor_contacts
+                    "{}",
+                    t!(
+                        "size.alignment",
+                        frames = report.alignment.frames_adjusted,
+                        wrist = report.alignment.wrist_contacts,
+                        finger = report.alignment.finger_contacts,
+                        floor = report.alignment.floor_contacts
+                    )
                 );
             }
             if let Some(cam) = &report.camera {
                 println!(
-                    "  Camera: {} keyframes processed ({} static copied, {} refined)",
-                    cam.keyframes_processed,
-                    cam.copied_static_frames,
-                    cam.refined_framing_frames
+                    "{}",
+                    t!(
+                        "size.camera",
+                        keys = cam.keyframes_processed,
+                        copied = cam.copied_static_frames,
+                        refined = cam.refined_framing_frames
+                    )
                 );
             }
         }
@@ -484,40 +501,47 @@ fn main() -> Result<()> {
 
             let progress = CliProgress::new();
             let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new());
-            let report = pipeline.run()?;
+            let report = pipeline.run().map_err(|e| anyhow!(e.localized(locale)))?;
             progress.finish();
             if let Some(cam) = &report.camera {
                 println!(
-                    "Camera done in {:.3}s -> {} ({} keyframes, {} static copied, {} refined)",
-                    report.elapsed.as_secs_f64(),
-                    output.display(),
-                    cam.keyframes_processed,
-                    cam.copied_static_frames,
-                    cam.refined_framing_frames
+                    "{}",
+                    t!(
+                        "camera.done",
+                        secs = format!("{:.3}", report.elapsed.as_secs_f64()),
+                        out = output.display(),
+                        keys = cam.keyframes_processed,
+                        copied = cam.copied_static_frames,
+                        refined = cam.refined_framing_frames
+                    )
                 );
             }
         }
 
         Commands::Batch { config, threads } => {
             let batch = BatchConfig::from_file(&config)
-                .with_context(|| format!("failed to load batch config {}", config.display()))?;
+                .map_err(|e| anyhow!(e.localized(locale)))
+                .with_context(|| t!("err.load_batch", path = config.display()))?;
             let total = batch.jobs.len();
-            println!("Running {total} batch job(s)...");
+            println!("{}", t!("batch.start", total = total));
             for (idx, mut job) in batch.jobs.into_iter().enumerate() {
                 job.locale = locale;
-                if let Some(t) = threads.or(batch.threads) {
-                    job.threads = Some(t);
+                if let Some(t_cnt) = threads.or(batch.threads) {
+                    job.threads = Some(t_cnt);
                 }
                 let progress = CliProgress::new();
                 let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new());
-                let report = pipeline.run()?;
+                let report = pipeline.run().map_err(|e| anyhow!(e.localized(locale)))?;
                 progress.finish();
                 println!(
-                    "Job {}/{} finished in {:.3}s ({} output(s))",
-                    idx + 1,
-                    total,
-                    report.elapsed.as_secs_f64(),
-                    report.datasets.len()
+                    "{}",
+                    t!(
+                        "batch.job_done",
+                        idx = idx + 1,
+                        total = total,
+                        secs = format!("{:.3}", report.elapsed.as_secs_f64()),
+                        outputs = report.datasets.len()
+                    )
                 );
             }
         }
@@ -527,7 +551,7 @@ fn main() -> Result<()> {
             out_dir,
             encoding,
         } => {
-            let motion = load_motion_file(&input)?;
+            let motion = load_motion_file(&input).map_err(|e| anyhow!(e.localized(locale)))?;
             let dir = out_dir.unwrap_or_else(|| {
                 input
                     .parent()
@@ -548,17 +572,17 @@ fn main() -> Result<()> {
             if motion.bone_frame_count() > 0 {
                 let p = dir.join(format!("{stem}_bones.csv"));
                 let n = write_bones_csv(&motion, &p, enc)?;
-                println!("Wrote {n} bone frames -> {}", p.display());
+                println!("{}", t!("csv.wrote_bone", count = n, path = p.display()));
             }
             if motion.morph_frame_count() > 0 {
                 let p = dir.join(format!("{stem}_morphs.csv"));
                 let n = write_morphs_csv(&motion, &p, enc)?;
-                println!("Wrote {n} morph frames -> {}", p.display());
+                println!("{}", t!("csv.wrote_morph", count = n, path = p.display()));
             }
             if !motion.cameras.is_empty() {
                 let p = dir.join(format!("{stem}_cameras.csv"));
                 let n = write_cameras_csv(&motion, &p, enc)?;
-                println!("Wrote {n} camera frames -> {}", p.display());
+                println!("{}", t!("csv.wrote_camera", count = n, path = p.display()));
             }
         }
 
@@ -570,7 +594,7 @@ fn main() -> Result<()> {
             output,
         } => {
             if bone.is_none() && morph.is_none() && camera.is_none() {
-                bail!("at least one of --bone, --morph, or --camera must be specified");
+                bail!("{}", t!("err.csv_input_required"));
             }
             let mut motion = VmdMotion {
                 model_name,
@@ -578,18 +602,18 @@ fn main() -> Result<()> {
             };
             if let Some(p) = bone {
                 let n = read_bones_csv(&p, &mut motion)?;
-                println!("Loaded {n} bone frames from {}", p.display());
+                println!("{}", t!("csv.loaded_bone", count = n, path = p.display()));
             }
             if let Some(p) = morph {
                 let n = read_morphs_csv(&p, &mut motion)?;
-                println!("Loaded {n} morph frames from {}", p.display());
+                println!("{}", t!("csv.loaded_morph", count = n, path = p.display()));
             }
             if let Some(p) = camera {
                 let n = read_cameras_csv(&p, &mut motion)?;
-                println!("Loaded {n} camera frames from {}", p.display());
+                println!("{}", t!("csv.loaded_camera", count = n, path = p.display()));
             }
             motion.to_file(&output)?;
-            println!("Wrote VMD -> {}", output.display());
+            println!("{}", t!("csv.wrote_vmd", path = output.display()));
         }
 
         Commands::Inspect { path } => {
@@ -600,49 +624,80 @@ fn main() -> Result<()> {
                 .to_ascii_lowercase();
             match ext.as_str() {
                 "pmx" => {
-                    let info = inspect_pmx(&path)?;
-                    println!("PMX Model: {} ({})", info.name, info.english_name);
+                    let info = inspect_pmx(&path).map_err(|e| anyhow!(e.localized(locale)))?;
                     println!(
-                        "  Version: {:.1} | Vertices: {} | Bones: {} | Morphs: {} | RigidBodies: {}",
-                        info.version,
-                        info.vertex_count,
-                        info.bone_count,
-                        info.morph_count,
-                        info.rigidbody_count
+                        "{}",
+                        t!(
+                            "inspect.pmx_header",
+                            name = info.name,
+                            en_name = info.english_name
+                        )
                     );
                     println!(
-                        "  Proportions: height={:.3}, face={:.3}, heads_tall={:.2}, leg_len={:.3}, leg_y={:.3}",
-                        info.proportions.total_height,
-                        info.proportions.face_length,
-                        info.proportions.heads_tall,
-                        info.proportions.leg_length,
-                        info.proportions.leg_y_span
+                        "{}",
+                        t!(
+                            "inspect.pmx_counts",
+                            ver = format!("{:.1}", info.version),
+                            verts = info.vertex_count,
+                            bones = info.bone_count,
+                            morphs = info.morph_count,
+                            rbs = info.rigidbody_count
+                        )
                     );
-                    println!("  Arm Sizing Supported: {}", info.can_arm_sizing);
+                    println!(
+                        "{}",
+                        t!(
+                            "inspect.pmx_proportions",
+                            h = format!("{:.3}", info.proportions.total_height),
+                            face = format!("{:.3}", info.proportions.face_length),
+                            heads = format!("{:.2}", info.proportions.heads_tall),
+                            leg = format!("{:.3}", info.proportions.leg_length),
+                            leg_y = format!("{:.3}", info.proportions.leg_y_span)
+                        )
+                    );
+                    let arm_val = if info.can_arm_sizing {
+                        t!("yes")
+                    } else {
+                        t!("no")
+                    };
+                    println!("{}", t!("inspect.pmx_arm_ok", val = arm_val));
                     if info.missing_standard_bones.is_empty() {
-                        println!("  Standard Bones: All present");
+                        println!("{}", t!("inspect.pmx_bones_all"));
                     } else {
                         println!(
-                            "  Missing Standard Bones ({}): {}",
-                            info.missing_standard_bones.len(),
-                            info.missing_standard_bones.join(", ")
+                            "{}",
+                            t!(
+                                "inspect.pmx_bones_missing",
+                                count = info.missing_standard_bones.len(),
+                                list = info.missing_standard_bones.join(", ")
+                            )
                         );
                     }
                 }
                 "vmd" | "vpd" => {
-                    let info = inspect_motion(&path)?;
-                    println!("Motion ({}) — Model: {}", ext.to_uppercase(), info.model_name);
+                    let info = inspect_motion(&path).map_err(|e| anyhow!(e.localized(locale)))?;
                     println!(
-                        "  Bone tracks: {} ({} frames) | Morph tracks: {} ({} frames) | Camera frames: {} | Last frame: {}",
-                        info.bone_tracks,
-                        info.bone_frames,
-                        info.morph_tracks,
-                        info.morph_frames,
-                        info.camera_frames,
-                        info.last_frame
+                        "{}",
+                        t!(
+                            "inspect.motion_header",
+                            ext = ext.to_uppercase(),
+                            model = info.model_name
+                        )
+                    );
+                    println!(
+                        "{}",
+                        t!(
+                            "inspect.motion_stats",
+                            btracks = info.bone_tracks,
+                            bframes = info.bone_frames,
+                            mtracks = info.morph_tracks,
+                            mframes = info.morph_frames,
+                            cframes = info.camera_frames,
+                            last = info.last_frame
+                        )
                     );
                 }
-                other => bail!("unsupported extension '.{other}' (expected .pmx, .vmd, or .vpd)"),
+                other => bail!("{}", t!("err.unsupported_ext", ext = other)),
             }
         }
 
@@ -653,7 +708,7 @@ fn main() -> Result<()> {
                 SizingJobConfig::sample_toml()
             };
             std::fs::write(&output, content)?;
-            println!("Generated config template -> {}", output.display());
+            println!("{}", t!("config.generated", path = output.display()));
         }
     }
 
@@ -662,16 +717,16 @@ fn main() -> Result<()> {
 
 fn parse_aspect_ratio(raw: &str) -> Result<f64> {
     if let Some((w, h)) = raw.split_once(':') {
-        let wf: f64 = w.trim().parse().context("invalid aspect ratio width")?;
-        let hf: f64 = h.trim().parse().context("invalid aspect ratio height")?;
+        let wf: f64 = w.trim().parse().map_err(|_| anyhow!(t!("err.aspect_invalid")))?;
+        let hf: f64 = h.trim().parse().map_err(|_| anyhow!(t!("err.aspect_invalid")))?;
         if wf <= 0.0 || hf <= 0.0 {
-            bail!("aspect ratio dimensions must be positive");
+            bail!("{}", t!("err.aspect_invalid"));
         }
         return Ok(wf / hf);
     }
-    let val: f64 = raw.trim().parse().context("invalid aspect ratio float")?;
+    let val: f64 = raw.trim().parse().map_err(|_| anyhow!(t!("err.aspect_invalid")))?;
     if val <= 0.0 {
-        bail!("aspect ratio must be positive");
+        bail!("{}", t!("err.aspect_invalid"));
     }
     Ok(val)
 }

@@ -8,7 +8,6 @@ use kururi_core::kinematics::eval_chain_fk;
 use kururi_core::{RigRigidBody, SizingRig};
 use kururi_mmd::{RigidBodyShape, VmdMotion};
 
-use crate::i18n_ui::UiText;
 use crate::state::{AppState, LogLevel, PreviewCamera, PreviewMode};
 use crate::worker::{UiEvent, spawn_preview_build};
 
@@ -43,19 +42,18 @@ pub fn show(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     state: &mut AppState,
-    t: &UiText,
     tx: &Sender<UiEvent>,
 ) {
     // Toolbar
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(!state.is_busy, egui::Button::new(t.lbl_preview_load))
+            .add_enabled(!state.is_busy, egui::Button::new(tr!("preview.load")))
             .clicked()
         {
             match state.to_job_config() {
                 Ok(cfg) => {
                     state.is_busy = true;
-                    state.progress_message = "Building 3D preview...".into();
+                    state.progress_message = tr!("preview.building").into();
                     spawn_preview_build(cfg, state.selected_dataset, tx.clone(), ctx.clone());
                 }
                 Err(err) => state.push_log(LogLevel::Error, err),
@@ -63,11 +61,23 @@ pub fn show(
         }
 
         ui.separator();
-        ui.selectable_value(&mut state.preview_mode, PreviewMode::SideBySide, t.lbl_preview_mode_side);
-        ui.selectable_value(&mut state.preview_mode, PreviewMode::Overlay, t.lbl_preview_mode_overlay);
-        ui.selectable_value(&mut state.preview_mode, PreviewMode::TargetOnly, t.lbl_preview_mode_target);
-        ui.checkbox(&mut state.preview_show_rigidbodies, t.lbl_preview_show_rb);
-        if ui.button(t.lbl_preview_reset_cam).clicked() {
+        ui.selectable_value(
+            &mut state.preview_mode,
+            PreviewMode::SideBySide,
+            tr!("preview.mode_side"),
+        );
+        ui.selectable_value(
+            &mut state.preview_mode,
+            PreviewMode::Overlay,
+            tr!("preview.mode_overlay"),
+        );
+        ui.selectable_value(
+            &mut state.preview_mode,
+            PreviewMode::TargetOnly,
+            tr!("preview.mode_target"),
+        );
+        ui.checkbox(&mut state.preview_show_rigidbodies, tr!("preview.show_rb"));
+        if ui.button(tr!("preview.reset_cam")).clicked() {
             state.preview_camera = PreviewCamera::default();
         }
     });
@@ -80,16 +90,16 @@ pub fn show(
         .unwrap_or(0);
     ui.horizontal(|ui| {
         let play_lbl = if state.preview_playing {
-            t.lbl_preview_pause
+            tr!("preview.pause")
         } else {
-            t.lbl_preview_play
+            tr!("preview.play")
         };
         if ui.button(play_lbl).clicked() && max_frame > 0 {
             state.preview_playing = !state.preview_playing;
         }
-        ui.label("Frame:");
+        ui.label(tr!("preview.frame"));
         ui.add(egui::Slider::new(&mut state.preview_frame, 0..=max_frame.max(1)));
-        ui.weak(t.lbl_preview_hint);
+        ui.weak(tr!("preview.hint"));
     });
 
     if state.preview_playing && max_frame > 0 {
@@ -146,7 +156,7 @@ pub fn show(
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "Select Motion + Source PMX + Target PMX, then click 'Load / Refresh 3D Preview'",
+            tr!("preview.empty"),
             egui::FontId::proportional(15.0),
             Color32::GRAY,
         );

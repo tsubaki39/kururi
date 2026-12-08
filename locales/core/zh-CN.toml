@@ -1,0 +1,24 @@
+[stage]
+load = "正在加载 PMX 模型与动作数据..."
+leg_ratio = "计算腿部比例与多角色全局移动系数..."
+move = "执行移动缩放与中心/足IK偏移校正..."
+stance = "执行全身姿态（Stance）校正..."
+twist = "执行手臂/手腕扭转分散（Twist Dispersion）..."
+arm_avoidance = "执行刚体接触回避（Arm Avoidance）..."
+arm_alignment = "执行手腕/手指/地板/多人位置对齐..."
+camera = "执行单人/多人镜头构图适配（Camera Sizing）..."
+morph = "执行表情（Morph）替换与缩放..."
+write = "正在写出适配后的 VMD 文件..."
+done = "动作适配完成"
+
+[warn]
+arm_sizing_skipped = "源模型或目标模型缺少标准手臂骨骼，已跳过腕部姿态与扭转分散"
+camera_skipped = "缺少有效的头部/躯干/足底骨骼锚点，已跳过镜头适配"
+
+[err]
+mmd = "MMD 文件格式错误: %{err}"
+io = "文件读写错误: %{err}"
+config = "配置错误: %{msg}"
+missing_bone = "模型“%{model}”缺少必需骨骼“%{bone}”"
+cancelled = "操作已取消"
+dataset_required = "至少需要配置 1 组角色数据"

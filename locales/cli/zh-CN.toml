@@ -1,0 +1,46 @@
+warn_prefix = "[警告]"
+yes = "是"
+no = "否"
+
+[err]
+load_config = "加载配置文件失败: %{path}"
+load_batch = "加载批量配置文件失败: %{path}"
+flag_required = "未提供 --config 时必须指定 %{flag}"
+csv_input_required = "至少需要指定 --bone、--morph 或 --camera 中的一项"
+unsupported_ext = "不支持的文件扩展名 '.%{ext}'（仅支持 .pmx、.vmd 或 .vpd）"
+aspect_invalid = "无效的宽高比参数（示例：16:9、9:16 或正浮点数 1.7778）"
+
+[size]
+done = "适配完成，耗时 %{secs}s（共 %{count} 组角色）："
+dataset = "  [#%{no}] -> %{out} | 比例=(水平:%{xz}, 垂直:%{y}) | 骨骼=%{bf} 表情=%{mf} | 回避=%{av} | 通道=[%{passes}]"
+alignment = "  位置对齐: 共调整 %{frames} 帧（手腕=%{wrist}，手指=%{finger}，地板=%{floor}）"
+camera = "  镜头: 已处理 %{keys} 个关键帧（静态复用 %{copied} 帧，构图精修 %{refined} 帧）"
+
+[camera]
+done = "镜头适配完成，耗时 %{secs}s -> %{out}（%{keys} 关键帧，静态复用 %{copied}，构图精修 %{refined}）"
+
+[batch]
+start = "开始执行 %{total} 个批量任务..."
+job_done = "任务 %{idx}/%{total} 完成，耗时 %{secs}s（输出 %{outputs} 份）"
+
+[csv]
+wrote_bone = "已导出 %{count} 条骨骼帧 -> %{path}"
+wrote_morph = "已导出 %{count} 条表情帧 -> %{path}"
+wrote_camera = "已导出 %{count} 条镜头帧 -> %{path}"
+loaded_bone = "已读取 %{count} 条骨骼帧 <- %{path}"
+loaded_morph = "已读取 %{count} 条表情帧 <- %{path}"
+loaded_camera = "已读取 %{count} 条镜头帧 <- %{path}"
+wrote_vmd = "已写出 VMD 文件 -> %{path}"
+
+[config]
+generated = "已生成配置模板 -> %{path}"
+
+[inspect]
+pmx_header = "PMX 模型: %{name} (%{en_name})"
+pmx_counts = "  版本: %{ver} | 顶点: %{verts} | 骨骼: %{bones} | 表情: %{morphs} | 刚体: %{rbs}"
+pmx_proportions = "  体型比例: 身高=%{h}, 脸长=%{face}, 头身比=%{heads}, 腿长=%{leg}, 腿Y跨度=%{leg_y}"
+pmx_arm_ok = "  支持手臂适配: %{val}"
+pmx_bones_all = "  标准骨骼: 全部完整"
+pmx_bones_missing = "  缺失标准骨骼 (%{count}): %{list}"
+motion_header = "动作 (%{ext}) — 目标模型名: %{model}"
+motion_stats = "  骨骼轨道: %{btracks}（%{bframes} 帧）| 表情轨道: %{mtracks}（%{mframes} 帧）| 镜头帧: %{cframes} | 末帧: %{last}"

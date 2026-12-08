@@ -1,0 +1,46 @@
+warn_prefix = "[警告]"
+yes = "可"
+no = "不可"
+
+[err]
+load_config = "設定ファイルの読み込みに失敗しました: %{path}"
+load_batch = "一括設定ファイルの読み込みに失敗しました: %{path}"
+flag_required = "--config を指定しない場合、%{flag} が必須です"
+csv_input_required = "--bone、--morph、--camera のいずれか1つ以上を指定してください"
+unsupported_ext = "未対応の拡張子 '.%{ext}' です（.pmx / .vmd / .vpd に対応）"
+aspect_invalid = "無効なアスペクト比です（例: 16:9、9:16、または正の小数 1.7778）"
+
+[size]
+done = "サイジング完了: %{secs}秒（%{count} セット）:"
+dataset = "  [#%{no}] -> %{out} | 比率=(XZ:%{xz}, Y:%{y}) | ボーン=%{bf} モーフ=%{mf} | 回避=%{av} | 補正=[%{passes}]"
+alignment = "  位置合わせ: %{frames} フレーム調整（手首=%{wrist}、指=%{finger}、床=%{floor}）"
+camera = "  カメラ: %{keys} キー処理（静止コピー %{copied}、見切れ補正 %{refined}）"
+
+[camera]
+done = "カメラサイジング完了: %{secs}秒 -> %{out}（%{keys} キー、静止コピー %{copied}、見切れ補正 %{refined}）"
+
+[batch]
+start = "%{total} 件の一括ジョブを実行中..."
+job_done = "ジョブ %{idx}/%{total} 完了: %{secs}秒（出力 %{outputs} 件）"
+
+[csv]
+wrote_bone = "ボーン %{count} フレーム書き出し -> %{path}"
+wrote_morph = "モーフ %{count} フレーム書き出し -> %{path}"
+wrote_camera = "カメラ %{count} フレーム書き出し -> %{path}"
+loaded_bone = "ボーン %{count} フレーム読込 <- %{path}"
+loaded_morph = "モーフ %{count} フレーム読込 <- %{path}"
+loaded_camera = "カメラ %{count} フレーム読込 <- %{path}"
+wrote_vmd = "VMDファイルを書き出しました -> %{path}"
+
+[config]
+generated = "設定テンプレートを生成しました -> %{path}"
+
+[inspect]
+pmx_header = "PMX モデル: %{name} (%{en_name})"
+pmx_counts = "  バージョン: %{ver} | 頂点: %{verts} | ボーン: %{bones} | モーフ: %{morphs} | 剛体: %{rbs}"
+pmx_proportions = "  比率情報: 身長=%{h}, 顔=%{face}, 頭身=%{heads}, 足長=%{leg}, 足Y=%{leg_y}"
+pmx_arm_ok = "  腕サイジング対応: %{val}"
+pmx_bones_all = "  標準ボーン: すべて存在"
+pmx_bones_missing = "  不足している標準ボーン (%{count}): %{list}"
+motion_header = "モーション (%{ext}) — モデル名: %{model}"
+motion_stats = "  ボーントラック: %{btracks}（%{bframes} キー）| モーフトラック: %{mtracks}（%{mframes} キー）| カメラキー: %{cframes} | 最終フレーム: %{last}"

@@ -3,7 +3,6 @@ use std::sync::mpsc::Sender;
 
 use kururi_core::StanceOptions;
 
-use crate::i18n_ui::UiText;
 use crate::panels::file_picker_row;
 use crate::state::{AppState, DatasetUiState};
 use crate::worker::{UiEvent, spawn_inspect_motion, spawn_inspect_pmx};
@@ -12,13 +11,12 @@ pub fn show(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     state: &mut AppState,
-    t: &UiText,
     tx: &Sender<UiEvent>,
 ) {
     // Character selector strip
     ui.horizontal_wrapped(|ui| {
         for idx in 0..state.datasets.len() {
-            let label = format!("{} #{}", t.lbl_character, idx + 1);
+            let label = format!("{} #{}", tr!("sizing.character"), idx + 1);
             if ui
                 .selectable_label(state.selected_dataset == idx, label)
                 .clicked()
@@ -26,16 +24,16 @@ pub fn show(
                 state.selected_dataset = idx;
             }
         }
-        if ui.button(t.btn_add_character).clicked() {
+        if ui.button(tr!("btn.add_character")).clicked() {
             state.datasets.push(DatasetUiState::default());
             state.selected_dataset = state.datasets.len() - 1;
         }
-        if state.datasets.len() > 1 && ui.button(t.btn_remove).clicked() {
+        if state.datasets.len() > 1 && ui.button(tr!("btn.remove")).clicked() {
             state.datasets.remove(state.selected_dataset);
             state.selected_dataset = state.selected_dataset.min(state.datasets.len() - 1);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.weak(t.lbl_drop_hint);
+            ui.weak(tr!("drop_hint"));
         });
     });
 
@@ -48,22 +46,22 @@ pub fn show(
             let ds = &mut state.datasets[ds_idx];
             if let Some(p) = file_picker_row(
                 ui,
-                t.lbl_motion_file,
+                tr!("sizing.motion_file"),
                 &mut ds.motion_path,
-                t.btn_browse,
-                "MMD Motion",
+                tr!("btn.browse"),
+                tr!("flt.mmd_motion"),
                 &["vmd", "vpd"],
                 false,
             ) {
                 ds.autofill_output();
-                spawn_inspect_motion(ds_idx, p, tx.clone(), ctx.clone());
+                spawn_inspect_motion(ds_idx, p, state.locale, tx.clone(), ctx.clone());
             }
             if let Some(p) = file_picker_row(
                 ui,
-                t.lbl_source_model,
+                tr!("sizing.source_model"),
                 &mut ds.source_model_path,
-                t.btn_browse,
-                "PMX Model",
+                tr!("btn.browse"),
+                tr!("flt.pmx_model"),
                 &["pmx"],
                 false,
             ) {
@@ -71,10 +69,10 @@ pub fn show(
             }
             if let Some(p) = file_picker_row(
                 ui,
-                t.lbl_target_model,
+                tr!("sizing.target_model"),
                 &mut ds.target_model_path,
-                t.btn_browse,
-                "PMX Model",
+                tr!("btn.browse"),
+                tr!("flt.pmx_model"),
                 &["pmx"],
                 false,
             ) {
@@ -82,10 +80,10 @@ pub fn show(
             }
             let _ = file_picker_row(
                 ui,
-                t.lbl_output_vmd,
+                tr!("sizing.output_vmd"),
                 &mut ds.output_path,
-                t.btn_browse,
-                "VMD Motion",
+                tr!("btn.browse"),
+                tr!("flt.vmd_motion"),
                 &["vmd"],
                 true,
             );
@@ -96,18 +94,23 @@ pub fn show(
                 if let Some(mm) = &ds.motion_meta {
                     ui.colored_label(
                         egui::Color32::from_rgb(100, 180, 255),
-                        format!(
-                            "Motion: {} ({} bone keys, {} morph keys, last F{})",
-                            mm.model_name, mm.bone_frames, mm.morph_frames, mm.last_frame
+                        tr!(
+                            "sizing.badge_motion",
+                            name = mm.model_name,
+                            bones = mm.bone_frames,
+                            morphs = mm.morph_frames,
+                            last = mm.last_frame
                         ),
                     );
                 }
                 if let Some(sm) = &ds.source_meta {
                     ui.colored_label(
                         egui::Color32::from_rgb(130, 210, 160),
-                        format!(
-                            "Src: {} (H={:.2}, Leg={:.2})",
-                            sm.name, sm.proportions.total_height, sm.proportions.leg_length
+                        tr!(
+                            "sizing.badge_source",
+                            name = sm.name,
+                            h = format!("{:.2}", sm.proportions.total_height),
+                            leg = format!("{:.2}", sm.proportions.leg_length)
                         ),
                     );
                 }
@@ -116,20 +119,25 @@ pub fn show(
                         .source_meta
                         .as_ref()
                         .map(|sm| {
-                            format!(
-                                ", Ratio={:.3}x",
-                                tm.proportions.leg_length / sm.proportions.leg_length.max(1e-4)
-                            )
+                            let r = tm.proportions.leg_length / sm.proportions.leg_length.max(1e-4);
+                            rust_i18n::t!("sizing.badge_ratio", ratio = format!("{r:.3}"))
+                                .into_owned()
                         })
                         .unwrap_or_default();
+                    let arm_ok = if tm.can_arm_sizing {
+                        tr!("yes")
+                    } else {
+                        tr!("no")
+                    };
                     ui.colored_label(
                         egui::Color32::from_rgb(240, 190, 110),
-                        format!(
-                            "Tgt: {} (H={:.2}, Leg={:.2}{ratio_txt}, ArmOK={})",
-                            tm.name,
-                            tm.proportions.total_height,
-                            tm.proportions.leg_length,
-                            tm.can_arm_sizing
+                        tr!(
+                            "sizing.badge_target",
+                            name = tm.name,
+                            h = format!("{:.2}", tm.proportions.total_height),
+                            leg = format!("{:.2}", tm.proportions.leg_length),
+                            ratio = ratio_txt,
+                            arm_ok = arm_ok
                         ),
                     );
                 }
@@ -142,40 +150,46 @@ pub fn show(
         egui::Frame::group(ui.style()).show(ui, |ui| {
             let ds = &mut state.datasets[ds_idx];
             ui.horizontal(|ui| {
-                ui.strong(t.lbl_stance_section);
-                if ui.small_button(t.lbl_stance_all).clicked() {
+                ui.strong(tr!("stance.section"));
+                if ui.small_button(tr!("stance.all")).clicked() {
                     let keep_twist = ds.stance.twist_dispersion;
                     ds.stance = StanceOptions {
                         twist_dispersion: keep_twist,
                         ..StanceOptions::default()
                     };
                 }
-                if ui.small_button(t.lbl_stance_minimal).clicked() {
+                if ui.small_button(tr!("stance.minimal")).clicked() {
                     ds.stance = StanceOptions::minimal();
                 }
             });
-            ui.checkbox(&mut ds.stance.enabled, t.lbl_stance_enabled);
+            ui.checkbox(&mut ds.stance.enabled, tr!("stance.enabled"));
             ui.add_enabled_ui(ds.stance.enabled, |ui| {
                 egui::Grid::new("stance_grid")
                     .num_columns(4)
                     .spacing([18.0, 4.0])
                     .show(ui, |ui| {
-                        ui.checkbox(&mut ds.stance.center_xz, "Center XZ");
-                        ui.checkbox(&mut ds.stance.upper_body, "Upper Body");
-                        ui.checkbox(&mut ds.stance.lower_body, "Lower Body");
-                        ui.checkbox(&mut ds.stance.leg_ik, "Leg IK");
+                        ui.checkbox(&mut ds.stance.center_xz, tr!("stance.center_xz"));
+                        ui.checkbox(&mut ds.stance.upper_body, tr!("stance.upper_body"));
+                        ui.checkbox(&mut ds.stance.lower_body, tr!("stance.lower_body"));
+                        ui.checkbox(&mut ds.stance.leg_ik, tr!("stance.leg_ik"));
                         ui.end_row();
-                        ui.checkbox(&mut ds.stance.toe, "Toe");
-                        ui.checkbox(&mut ds.stance.toe_ik, "Toe IK");
-                        ui.checkbox(&mut ds.stance.shoulder, "Shoulder");
-                        ui.checkbox(&mut ds.stance.center_y, "Center Y");
+                        ui.checkbox(&mut ds.stance.toe, tr!("stance.toe"));
+                        ui.checkbox(&mut ds.stance.toe_ik, tr!("stance.toe_ik"));
+                        ui.checkbox(&mut ds.stance.shoulder, tr!("stance.shoulder"));
+                        ui.checkbox(&mut ds.stance.center_y, tr!("stance.center_y"));
                         ui.end_row();
                     });
             });
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut ds.stance.arm_stance, "Arm Stance");
-                ui.checkbox(&mut ds.stance.twist_dispersion, t.lbl_twist_dispersion);
-                ui.checkbox(&mut ds.stance.skip_arm_structure_check, t.lbl_skip_arm_check);
+                ui.checkbox(&mut ds.stance.arm_stance, tr!("stance.arm_stance"));
+                ui.checkbox(
+                    &mut ds.stance.twist_dispersion,
+                    tr!("stance.twist_dispersion"),
+                );
+                ui.checkbox(
+                    &mut ds.stance.skip_arm_structure_check,
+                    tr!("stance.skip_arm_check"),
+                );
             });
         });
 
@@ -183,25 +197,27 @@ pub fn show(
 
         // Global movement / legs / quality card
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.strong(t.lbl_leg_section);
+            ui.strong(tr!("sizing.leg_section"));
             ui.horizontal(|ui| {
-                ui.label(t.lbl_move_ratio);
-                ui.add(egui::Slider::new(&mut state.move_correction_ratio, 0.2..=2.5).step_by(0.01));
+                ui.label(tr!("sizing.move_ratio"));
+                ui.add(
+                    egui::Slider::new(&mut state.move_correction_ratio, 0.2..=2.5).step_by(0.01),
+                );
             });
             let ds = &mut state.datasets[ds_idx];
             ui.horizontal(|ui| {
-                ui.label(format!("{} (#{})", t.lbl_leg_offset, ds_idx + 1));
+                ui.label(format!("{} (#{})", tr!("sizing.leg_offset"), ds_idx + 1));
                 ui.add(egui::Slider::new(&mut ds.leg_offset, -3.0..=3.0).step_by(0.05));
             });
 
             ui.separator();
-            ui.strong(t.lbl_quality_section);
+            ui.strong(tr!("sizing.quality_section"));
             ui.horizontal_wrapped(|ui| {
-                ui.label(t.lbl_threads);
+                ui.label(tr!("sizing.threads"));
                 ui.add(egui::DragValue::new(&mut state.threads).range(0..=128));
-                ui.label("IK Iter:");
+                ui.label(tr!("sizing.ik_iterations"));
                 ui.add(egui::DragValue::new(&mut state.quality.ik_max_iterations).range(5..=60));
-                ui.label("IK Damping:");
+                ui.label(tr!("sizing.ik_damping"));
                 ui.add(
                     egui::Slider::new(&mut state.quality.ik_damping, 0.2..=1.0).step_by(0.05),
                 );
@@ -214,7 +230,13 @@ pub fn show(
 pub fn trigger_inspect_all(state: &AppState, tx: &Sender<UiEvent>, ctx: &egui::Context) {
     for (idx, ds) in state.datasets.iter().enumerate() {
         if !ds.motion_path.trim().is_empty() {
-            spawn_inspect_motion(idx, PathBuf::from(ds.motion_path.trim()), tx.clone(), ctx.clone());
+            spawn_inspect_motion(
+                idx,
+                PathBuf::from(ds.motion_path.trim()),
+                state.locale,
+                tx.clone(),
+                ctx.clone(),
+            );
         }
         if !ds.source_model_path.trim().is_empty() {
             spawn_inspect_pmx(

@@ -1,5 +1,7 @@
 //! Core kinematics, retargeting, and motion sizing engine for Kururi.
 
+rust_i18n::i18n!("../../locales/core", fallback = "en-US");
+
 pub mod bezier;
 pub mod bone_alias;
 pub mod collision;

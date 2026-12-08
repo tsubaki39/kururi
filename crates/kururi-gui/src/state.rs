@@ -151,12 +151,40 @@ pub struct LogEntry {
     pub text: String,
 }
 
+/// Localized status of a queued batch sizing job.
+#[derive(Debug, Clone)]
+pub enum BatchJobStatus {
+    Pending,
+    Running,
+    Done(f64),
+    Cancelled,
+    Error(String),
+}
+
+impl BatchJobStatus {
+    pub fn display_localized(&self, locale: Locale) -> String {
+        let loc = locale.code();
+        match self {
+            Self::Pending => rust_i18n::t!("batch.status_pending", locale = loc).into_owned(),
+            Self::Running => rust_i18n::t!("batch.status_running", locale = loc).into_owned(),
+            Self::Done(secs) => {
+                let s = format!("{secs:.2}");
+                rust_i18n::t!("batch.status_done", locale = loc, secs = s).into_owned()
+            }
+            Self::Cancelled => rust_i18n::t!("batch.status_cancelled", locale = loc).into_owned(),
+            Self::Error(err) => {
+                rust_i18n::t!("batch.status_error", locale = loc, err = err).into_owned()
+            }
+        }
+    }
+}
+
 /// Batch queue item displayed in the Batch & Tools tab.
 #[derive(Debug, Clone)]
 pub struct BatchQueueItem {
     pub label: String,
     pub config: SizingJobConfig,
-    pub status: String,
+    pub status: BatchJobStatus,
 }
 
 /// Complete GUI application state (pure data, testable without an OS window).
@@ -265,8 +293,9 @@ impl AppState {
 
     /// Converts current GUI state into a validated `SizingJobConfig` compatible with `kururi-cli`.
     pub fn to_job_config(&self) -> Result<SizingJobConfig, String> {
+        let loc = self.locale.code();
         if self.datasets.is_empty() {
-            return Err("At least one character dataset is required.".into());
+            return Err(rust_i18n::t!("err.dataset_required", locale = loc).into_owned());
         }
 
         let mut ds_configs = Vec::with_capacity(self.datasets.len());
@@ -275,16 +304,24 @@ impl AppState {
         for (idx, d) in self.datasets.iter().enumerate() {
             let no = idx + 1;
             if d.motion_path.trim().is_empty() {
-                return Err(format!("Character #{no}: motion file path is empty."));
+                return Err(
+                    rust_i18n::t!("err.char_motion_empty", locale = loc, no = no).into_owned(),
+                );
             }
             if d.source_model_path.trim().is_empty() {
-                return Err(format!("Character #{no}: source PMX path is empty."));
+                return Err(
+                    rust_i18n::t!("err.char_source_empty", locale = loc, no = no).into_owned(),
+                );
             }
             if d.target_model_path.trim().is_empty() {
-                return Err(format!("Character #{no}: target PMX path is empty."));
+                return Err(
+                    rust_i18n::t!("err.char_target_empty", locale = loc, no = no).into_owned(),
+                );
             }
             if !(self.camera_enabled && self.camera_only) && d.output_path.trim().is_empty() {
-                return Err(format!("Character #{no}: output VMD path is empty."));
+                return Err(
+                    rust_i18n::t!("err.char_output_empty", locale = loc, no = no).into_owned(),
+                );
             }
 
             let to_map = |pairs: &[(String, String)]| -> HashMap<String, String> {
@@ -327,10 +364,10 @@ impl AppState {
 
         let camera = if self.camera_enabled {
             if self.camera_input_path.trim().is_empty() {
-                return Err("Camera input VMD path is empty.".into());
+                return Err(rust_i18n::t!("err.camera_input_empty", locale = loc).into_owned());
             }
             if self.camera_output_path.trim().is_empty() {
-                return Err("Camera output VMD path is empty.".into());
+                return Err(rust_i18n::t!("err.camera_output_empty", locale = loc).into_owned());
             }
             Some(CameraOptions {
                 motion: PathBuf::from(self.camera_input_path.trim()),
@@ -498,5 +535,23 @@ mod tests {
         assert!(restored.arm_alignment.enabled && restored.arm_alignment.floor);
         assert_eq!(restored.datasets[0].morphs.len(), 1);
         assert_eq!(restored.datasets[0].target_aliases.len(), 1);
+    }
+
+    #[test]
+    fn batch_status_localizes_distinctly() {
+        for status in [
+            BatchJobStatus::Pending,
+            BatchJobStatus::Running,
+            BatchJobStatus::Done(1.23),
+            BatchJobStatus::Cancelled,
+            BatchJobStatus::Error("x".into()),
+        ] {
+            let zh = status.display_localized(Locale::ZhCn);
+            let ja = status.display_localized(Locale::JaJp);
+            let en = status.display_localized(Locale::EnUs);
+            assert_ne!(zh, en);
+            assert_ne!(ja, en);
+            assert_ne!(zh, ja);
+        }
     }
 }

@@ -1,18 +1,29 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+rust_i18n::i18n!("../../locales/gui", fallback = "en-US");
+
+/// Concise UI translation helper returning `&str` directly for `egui` widgets.
+macro_rules! tr {
+    ($($tt:tt)*) => {
+        &*rust_i18n::t!($($tt)*)
+    };
+}
+
 mod app;
 mod fonts;
-mod i18n_ui;
 mod panels;
 mod state;
 mod worker;
 
+use kururi_core::Locale;
+
 use crate::app::KururiApp;
 
 fn main() -> eframe::Result {
+    rust_i18n::set_locale(Locale::default().code());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Kururi — MMD Motion & Camera Sizing")
+            .with_title(tr!("app_title"))
             .with_inner_size([1180.0, 780.0])
             .with_min_inner_size([860.0, 580.0])
             .with_drag_and_drop(true),
