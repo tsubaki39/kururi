@@ -1,3 +1,6 @@
+pub mod arm_alignment;
+pub mod arm_avoidance;
+pub mod camera_service;
 pub mod leg_ratio;
 pub mod morph_service;
 pub mod move_service;
@@ -15,6 +18,10 @@ use crate::config::{CancellationToken, ProgressReporter, SizingJobConfig};
 use crate::error::{CoreError, Result};
 use crate::i18n::{Msg, text};
 use crate::rig::{ModelProportions, SizingRig};
+use crate::service::arm_alignment::{AlignmentDataset, AlignmentStats, execute_arm_alignment};
+use crate::service::arm_avoidance::{AvoidanceStats, execute_arm_avoidance};
+use crate::service::camera_service::{CameraDataset, execute_camera_sizing};
+pub use crate::service::camera_service::CameraReport;
 use crate::service::leg_ratio::{LegRatios, compute_raw_leg_ratios, finalize_group_leg_ratios};
 use crate::service::morph_service::apply_morph_rules;
 use crate::service::move_service::{MoveOffsets, execute_move_sizing};
@@ -27,6 +34,7 @@ pub struct DatasetReport {
     pub output_path: PathBuf,
     pub ratios: LegRatios,
     pub move_offsets: MoveOffsets,
+    pub avoidance: AvoidanceStats,
     pub bone_frames_out: usize,
     pub morph_frames_out: usize,
     pub morph_rules_applied: usize,
@@ -39,6 +47,8 @@ pub struct DatasetReport {
 pub struct SizingReport {
     pub elapsed: Duration,
     pub datasets: Vec<DatasetReport>,
+    pub alignment: AlignmentStats,
+    pub camera: Option<CameraReport>,
 }
 
 /// Inspect summary for a PMX model.
@@ -199,7 +209,12 @@ impl<'a> SizingPipeline<'a> {
     fn run_inner(&self) -> Result<SizingReport> {
         let start = Instant::now();
         let locale = self.config.locale;
-        let total_stages = 6usize;
+        let total_stages = 9usize;
+        let camera_only = self
+            .config
+            .camera
+            .as_ref()
+            .is_some_and(|c| c.camera_only);
 
         if self.config.datasets.is_empty() {
             return Err(CoreError::Config("at least one dataset is required".into()));
@@ -212,6 +227,7 @@ impl<'a> SizingPipeline<'a> {
 
         struct LoadedDataset {
             org_rig: SizingRig,
+            cam_org_rig: Option<SizingRig>,
             rep_rig: SizingRig,
             org_motion: VmdMotion,
             rep_motion: VmdMotion,
@@ -226,104 +242,198 @@ impl<'a> SizingPipeline<'a> {
             let org_rig = SizingRig::from_pmx(&org_pmx, &org_aliases);
             let rep_rig = SizingRig::from_pmx(&rep_pmx, &rep_aliases);
 
+            let cam_org_rig = if let Some(cam_src_path) = &ds.camera_source_model {
+                let cam_pmx = PmxModel::from_file(cam_src_path)?;
+                Some(SizingRig::from_pmx(&cam_pmx, &org_aliases))
+            } else {
+                None
+            };
+
             let org_motion = load_motion_file(&ds.motion)?;
-            let mut rep_motion = org_motion.clone();
-            rep_motion.model_name = rep_pmx.header.name.clone();
-            // Remap source track names to target model's bone names if aliased (e.g. JP <-> EN)
-            remap_motion_bone_names(&mut rep_motion, &org_aliases, &rep_rig);
+            let mut rep_motion = if camera_only {
+                if let Some(t_path) = &ds.target_motion {
+                    load_motion_file(t_path)?
+                } else if ds.output.exists() {
+                    load_motion_file(&ds.output)?
+                } else {
+                    org_motion.clone()
+                }
+            } else {
+                let mut m = org_motion.clone();
+                m.model_name = rep_pmx.header.name.clone();
+                remap_motion_bone_names(&mut m, &org_aliases, &rep_rig);
+                m
+            };
+            if !camera_only {
+                rep_motion.model_name = rep_pmx.header.name.clone();
+            }
 
             loaded.push(LoadedDataset {
                 org_rig,
+                cam_org_rig,
                 rep_rig,
                 org_motion,
                 rep_motion,
             });
         }
 
-        // Stage 2: Compute single/multi-character leg ratios
-        self.progress
-            .on_stage(text(locale, Msg::StageLegRatio), 1, total_stages);
-        self.check_cancel()?;
-
         let mut ratios: Vec<LegRatios> = loaded
             .iter()
             .map(|d| compute_raw_leg_ratios(&d.org_rig, &d.rep_rig))
             .collect();
-        finalize_group_leg_ratios(&mut ratios, self.config.leg.move_correction_ratio);
+        let mut move_offsets = vec![MoveOffsets::default(); loaded.len()];
+        let mut stance_results = vec![crate::service::stance::StanceResult::default(); loaded.len()];
+        let mut avoidance_stats = vec![AvoidanceStats::default(); loaded.len()];
+        let mut alignment_stats = AlignmentStats::default();
+        let mut morph_counts = vec![0usize; loaded.len()];
 
-        // Stage 3: Move sizing
-        self.progress
-            .on_stage(text(locale, Msg::StageMove), 2, total_stages);
-        self.check_cancel()?;
+        if !camera_only {
+            // Stage 2: Compute single/multi-character leg ratios
+            self.progress
+                .on_stage(text(locale, Msg::StageLegRatio), 1, total_stages);
+            self.check_cancel()?;
+            finalize_group_leg_ratios(&mut ratios, self.config.leg.move_correction_ratio);
 
-        let mut move_offsets = Vec::with_capacity(loaded.len());
-        for (idx, item) in loaded.iter_mut().enumerate() {
-            let leg_off = self
-                .config
-                .leg
-                .leg_offsets
-                .get(idx)
-                .copied()
-                .unwrap_or(0.0);
-            let off = execute_move_sizing(
-                &item.org_rig,
-                &mut item.rep_rig,
-                &mut item.rep_motion,
-                ratios[idx],
-                leg_off,
-            );
-            move_offsets.push(off);
-        }
-
-        // Stage 4: Stance sizing (incl. twist dispersion)
-        self.progress
-            .on_stage(text(locale, Msg::StageStance), 3, total_stages);
-        self.check_cancel()?;
-
-        let mut stance_results = Vec::with_capacity(loaded.len());
-        for (idx, item) in loaded.iter_mut().enumerate() {
-            let ds_cfg = &self.config.datasets[idx];
-            if ds_cfg.stance.twist_dispersion {
-                self.progress
-                    .on_stage(text(locale, Msg::StageTwist), 3, total_stages);
+            // Stage 3: Move sizing
+            self.progress
+                .on_stage(text(locale, Msg::StageMove), 2, total_stages);
+            self.check_cancel()?;
+            for (idx, item) in loaded.iter_mut().enumerate() {
+                let leg_off = self
+                    .config
+                    .leg
+                    .leg_offsets
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(0.0);
+                move_offsets[idx] = execute_move_sizing(
+                    &item.org_rig,
+                    &mut item.rep_rig,
+                    &mut item.rep_motion,
+                    ratios[idx],
+                    leg_off,
+                );
             }
-            let st = execute_stance_sizing(
-                &item.org_rig,
-                &item.rep_rig,
-                &item.org_motion,
-                &mut item.rep_motion,
-                ratios[idx],
-                &ds_cfg.stance,
-                &self.config.quality,
-            );
-            stance_results.push(st);
+
+            // Stage 4: Stance sizing (incl. twist dispersion)
+            self.progress
+                .on_stage(text(locale, Msg::StageStance), 3, total_stages);
+            self.check_cancel()?;
+            for (idx, item) in loaded.iter_mut().enumerate() {
+                let ds_cfg = &self.config.datasets[idx];
+                if ds_cfg.stance.twist_dispersion {
+                    self.progress
+                        .on_stage(text(locale, Msg::StageTwist), 3, total_stages);
+                }
+                stance_results[idx] = execute_stance_sizing(
+                    &item.org_rig,
+                    &item.rep_rig,
+                    &item.org_motion,
+                    &mut item.rep_motion,
+                    ratios[idx],
+                    &ds_cfg.stance,
+                    &self.config.quality,
+                );
+            }
+
+            // Stage 5: Rigid-body arm avoidance
+            self.progress
+                .on_stage(text(locale, Msg::StageArmAvoidance), 4, total_stages);
+            self.check_cancel()?;
+            for (idx, item) in loaded.iter_mut().enumerate() {
+                let ds_cfg = &self.config.datasets[idx];
+                if ds_cfg.avoidance.enabled {
+                    avoidance_stats[idx] = execute_arm_avoidance(
+                        &item.rep_rig,
+                        &mut item.rep_motion,
+                        &ds_cfg.avoidance,
+                        &self.config.quality,
+                    );
+                }
+            }
+
+            // Stage 6: Cross-character wrist / finger / floor alignment
+            self.progress
+                .on_stage(text(locale, Msg::StageArmAlignment), 5, total_stages);
+            self.check_cancel()?;
+            if self.config.arm_alignment.enabled {
+                let mut align_views: Vec<AlignmentDataset<'_>> = loaded
+                    .iter_mut()
+                    .enumerate()
+                    .map(|(idx, item)| AlignmentDataset {
+                        org_rig: &item.org_rig,
+                        rep_rig: &item.rep_rig,
+                        org_motion: &item.org_motion,
+                        rep_motion: &mut item.rep_motion,
+                        ratios: ratios[idx],
+                        skip_arm_check: self.config.datasets[idx].stance.skip_arm_structure_check,
+                    })
+                    .collect();
+                alignment_stats = execute_arm_alignment(
+                    &mut align_views,
+                    &self.config.arm_alignment,
+                    &self.config.quality,
+                );
+            }
         }
 
-        // Stage 5: Morph remapping
+        // Stage 7: Camera retargeting (single or multi-model)
         self.progress
-            .on_stage(text(locale, Msg::StageMorph), 4, total_stages);
+            .on_stage(text(locale, Msg::StageCamera), 6, total_stages);
         self.check_cancel()?;
 
-        let mut morph_counts = Vec::with_capacity(loaded.len());
-        for (idx, item) in loaded.iter_mut().enumerate() {
-            let applied = apply_morph_rules(&mut item.rep_motion, &self.config.datasets[idx].morphs);
-            morph_counts.push(applied);
+        let mut camera_report = None;
+        let mut sized_camera_motion: Option<(PathBuf, VmdMotion)> = None;
+        if let Some(cam_cfg) = &self.config.camera
+            && !cam_cfg.motion.as_os_str().is_empty()
+        {
+            let mut cam_motion = VmdMotion::from_file(&cam_cfg.motion)?;
+            let cam_views: Vec<CameraDataset<'_>> = loaded
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| CameraDataset {
+                    org_rig: item.cam_org_rig.as_ref().unwrap_or(&item.org_rig),
+                    rep_rig: &item.rep_rig,
+                    org_motion: &item.org_motion,
+                    rep_motion: &item.rep_motion,
+                    camera_offset_y: self.config.datasets[idx].camera_offset_y,
+                })
+                .collect();
+            let rep = execute_camera_sizing(&cam_views, &mut cam_motion, cam_cfg);
+            if rep.keyframes_processed == 0 {
+                self.progress.on_warning(text(locale, Msg::CameraSkipped));
+            }
+            camera_report = Some(rep);
+            sized_camera_motion = Some((cam_cfg.output.clone(), cam_motion));
         }
 
-        // Stage 6: Write outputs
+        // Stage 8: Morph remapping
         self.progress
-            .on_stage(text(locale, Msg::StageWrite), 5, total_stages);
+            .on_stage(text(locale, Msg::StageMorph), 7, total_stages);
+        self.check_cancel()?;
+        if !camera_only {
+            for (idx, item) in loaded.iter_mut().enumerate() {
+                morph_counts[idx] =
+                    apply_morph_rules(&mut item.rep_motion, &self.config.datasets[idx].morphs);
+            }
+        }
+
+        // Stage 9: Write outputs
+        self.progress
+            .on_stage(text(locale, Msg::StageWrite), 8, total_stages);
         self.check_cancel()?;
 
         let mut reports = Vec::with_capacity(loaded.len());
         for (idx, item) in loaded.into_iter().enumerate() {
             let ds_cfg = &self.config.datasets[idx];
-            if let Some(parent) = ds_cfg.output.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                std::fs::create_dir_all(parent)?;
+            if !camera_only {
+                if let Some(parent) = ds_cfg.output.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent)?;
+                }
+                item.rep_motion.to_file(&ds_cfg.output)?;
             }
-            item.rep_motion.to_file(&ds_cfg.output)?;
 
             let mut warnings = Vec::new();
             if stance_results[idx].arm_sizing_skipped {
@@ -345,6 +455,7 @@ impl<'a> SizingPipeline<'a> {
                 output_path: ds_cfg.output.clone(),
                 ratios: ratios[idx],
                 move_offsets: move_offsets[idx],
+                avoidance: avoidance_stats[idx],
                 bone_frames_out: item.rep_motion.bone_frame_count(),
                 morph_frames_out: item.rep_motion.morph_frame_count(),
                 morph_rules_applied: morph_counts[idx],
@@ -353,12 +464,23 @@ impl<'a> SizingPipeline<'a> {
             });
         }
 
+        if let Some((cam_out, cam_motion)) = sized_camera_motion {
+            if let Some(parent) = cam_out.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            cam_motion.to_file(&cam_out)?;
+        }
+
         self.progress
             .on_stage(text(locale, Msg::SizingDone), total_stages, total_stages);
 
         Ok(SizingReport {
             elapsed: start.elapsed(),
             datasets: reports,
+            alignment: alignment_stats,
+            camera: camera_report,
         })
     }
 }

@@ -157,21 +157,124 @@ impl Default for QualityOptions {
     }
 }
 
+/// Configuration for rigid-body arm collision avoidance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArmAvoidanceOptions {
+    pub enabled: bool,
+    /// Auto-synthesize head bounding sphere from `頭` mesh vertices.
+    pub auto_head: bool,
+    /// Additional static PMX rigid body names (exact or substring match).
+    pub target_rigidbodies: Vec<String>,
+    /// Safety margin multiplier around rigid bodies (default 1.05).
+    pub margin_scale: f64,
+}
+
+impl Default for ArmAvoidanceOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_head: true,
+            target_rigidbodies: Vec::new(),
+            margin_scale: 1.05,
+        }
+    }
+}
+
+/// Configuration for wrist, finger, floor, and multi-character arm contact alignment.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArmAlignmentOptions {
+    pub enabled: bool,
+    pub wrist: bool,
+    pub finger: bool,
+    pub floor: bool,
+    /// Proximity threshold (in normalized palm units) for wrist-to-wrist & multi-character contact.
+    pub wrist_distance: f64,
+    /// Proximity threshold (in normalized palm units) for finger-to-finger contact.
+    pub finger_distance: f64,
+    /// Proximity threshold (in normalized palm units) for hand-to-floor contact.
+    pub floor_distance: f64,
+    /// Smoothstep blend zone width relative to threshold (`0.0..=1.0`, default `0.25`).
+    pub blend_window: f64,
+    /// Allow shoulder (`左肩`/`右肩`) participation when arm reach alone is tight.
+    pub allow_shoulder_ik: bool,
+}
+
+impl Default for ArmAlignmentOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            wrist: true,
+            finger: false,
+            floor: false,
+            wrist_distance: 1.7,
+            finger_distance: 1.4,
+            floor_distance: 1.8,
+            blend_window: 0.25,
+            allow_shoulder_ik: true,
+        }
+    }
+}
+
+/// Configuration for single- and multi-character camera retargeting.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraOptions {
+    /// Input camera `.vmd` path.
+    pub motion: PathBuf,
+    /// Output sized camera `.vmd` path.
+    pub output: PathBuf,
+    /// Skip character sizing and treat each dataset's `motion` as already-sized target motion
+    /// (with `source_motion` or original `motion` for source framing).
+    pub camera_only: bool,
+    /// Optional clamp on camera distance scale (`[1/limit, limit]`; `None` or `>= 5.0` = unlimited).
+    pub distance_limit: Option<f64>,
+    /// Viewport aspect ratio (`width / height`, default `16.0 / 9.0`).
+    pub aspect_ratio: f64,
+    /// Iteratively refine distance/FOV if target model still clips vertically.
+    pub refine_vertical_framing: bool,
+}
+
+impl Default for CameraOptions {
+    fn default() -> Self {
+        Self {
+            motion: PathBuf::new(),
+            output: PathBuf::new(),
+            camera_only: false,
+            distance_limit: None,
+            aspect_ratio: 16.0 / 9.0,
+            refine_vertical_framing: true,
+        }
+    }
+}
+
 /// Single character dataset within a sizing job (multi-character jobs contain multiple entries).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatasetConfig {
     pub motion: PathBuf,
+    /// Optional already-sized target motion (used only when `camera.camera_only = true`).
+    #[serde(default)]
+    pub target_motion: Option<PathBuf>,
     pub source_model: PathBuf,
     pub target_model: PathBuf,
     pub output: PathBuf,
     #[serde(default)]
     pub stance: StanceOptions,
     #[serde(default)]
+    pub avoidance: ArmAvoidanceOptions,
+    #[serde(default)]
     pub morphs: Vec<MorphRule>,
     #[serde(default)]
     pub source_bone_aliases: HashMap<String, String>,
     #[serde(default)]
     pub target_bone_aliases: HashMap<String, String>,
+    /// Optional separate source model the camera VMD was authored for (defaults to `source_model`).
+    #[serde(default)]
+    pub camera_source_model: Option<PathBuf>,
+    /// Vertical Y offset adjustment for this character during camera framing.
+    #[serde(default)]
+    pub camera_offset_y: f64,
 }
 
 /// Complete declarative configuration for one sizing job (single or multi-character).
@@ -183,6 +286,10 @@ pub struct SizingJobConfig {
     pub threads: Option<usize>,
     #[serde(default)]
     pub leg: LegOptions,
+    #[serde(default)]
+    pub arm_alignment: ArmAlignmentOptions,
+    #[serde(default)]
+    pub camera: Option<CameraOptions>,
     #[serde(default)]
     pub quality: QualityOptions,
     pub datasets: Vec<DatasetConfig>,
@@ -214,6 +321,26 @@ locale = "zh-cn" # "zh-cn" | "ja-jp" | "en-us"
 move_correction_ratio = 1.0
 leg_offsets = [0.0]
 
+[arm_alignment]
+enabled = false
+wrist = true
+finger = false
+floor = false
+wrist_distance = 1.7
+finger_distance = 1.4
+floor_distance = 1.8
+blend_window = 0.25
+allow_shoulder_ik = true
+
+# Optional camera retargeting:
+# [camera]
+# motion = "input/camera.vmd"
+# output = "output/camera_sized.vmd"
+# camera_only = false
+# # distance_limit = 2.0
+# aspect_ratio = 1.7777778
+# refine_vertical_framing = true
+
 [quality]
 smoothing_min_cutoff = 1.5
 smoothing_beta = 0.01
@@ -226,6 +353,7 @@ motion = "input/dance.vmd"
 source_model = "models/source.pmx"
 target_model = "models/target.pmx"
 output = "output/dance_sized.vmd"
+camera_offset_y = 0.0
 
 [datasets.stance]
 enabled = true
@@ -240,6 +368,12 @@ arm_stance = true
 twist_dispersion = true
 center_y = true
 skip_arm_structure_check = false
+
+[datasets.avoidance]
+enabled = false
+auto_head = true
+target_rigidbodies = []
+margin_scale = 1.05
 
 # Optional morph remapping / scaling:
 # [[datasets.morphs]]

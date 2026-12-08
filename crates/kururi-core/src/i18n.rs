@@ -29,9 +29,13 @@ pub enum Msg {
     StageMove,
     StageStance,
     StageTwist,
+    StageArmAvoidance,
+    StageArmAlignment,
+    StageCamera,
     StageMorph,
     StageWrite,
     ArmSizingSkipped,
+    CameraSkipped,
     SizingDone,
 }
 
@@ -57,6 +61,20 @@ pub fn text(locale: Locale, msg: Msg) -> &'static str {
         (Locale::JaJp, Msg::StageTwist) => "腕・手首の捩り分散を実行中...",
         (Locale::EnUs, Msg::StageTwist) => "Running arm and wrist twist dispersion...",
 
+        (Locale::ZhCn, Msg::StageArmAvoidance) => "执行刚体接触回避（Arm Avoidance）...",
+        (Locale::JaJp, Msg::StageArmAvoidance) => "剛体接触回避を実行中...",
+        (Locale::EnUs, Msg::StageArmAvoidance) => "Running arm rigid-body collision avoidance...",
+
+        (Locale::ZhCn, Msg::StageArmAlignment) => "执行手腕/手指/地板/多人位置对齐...",
+        (Locale::JaJp, Msg::StageArmAlignment) => "手首・指・床・複数人位置合わせを実行中...",
+        (Locale::EnUs, Msg::StageArmAlignment) => {
+            "Running wrist, finger, floor, and multi-character alignment..."
+        }
+
+        (Locale::ZhCn, Msg::StageCamera) => "执行单人/多人镜头构图适配（Camera Sizing）...",
+        (Locale::JaJp, Msg::StageCamera) => "カメラサイジングを実行中...",
+        (Locale::EnUs, Msg::StageCamera) => "Running single/multi-model camera retargeting...",
+
         (Locale::ZhCn, Msg::StageMorph) => "执行表情（Morph）替换与缩放...",
         (Locale::JaJp, Msg::StageMorph) => "モーフ置換・スケーリングを実行中...",
         (Locale::EnUs, Msg::StageMorph) => "Applying morph mappings and weight scaling...",
@@ -73,6 +91,14 @@ pub fn text(locale: Locale, msg: Msg) -> &'static str {
         }
         (Locale::EnUs, Msg::ArmSizingSkipped) => {
             "Skipping arm stance and twist dispersion because standard arm bones are missing"
+        }
+
+        (Locale::ZhCn, Msg::CameraSkipped) => "缺少有效的头部/躯干/足底骨骼锚点，已跳过镜头适配",
+        (Locale::JaJp, Msg::CameraSkipped) => {
+            "カメラ補正に必要なボーンが見つからなかったため、カメラ補正をスキップしました"
+        }
+        (Locale::EnUs, Msg::CameraSkipped) => {
+            "Skipping camera retargeting because no valid framing anchors were found"
         }
 
         (Locale::ZhCn, Msg::SizingDone) => "动作适配完成",

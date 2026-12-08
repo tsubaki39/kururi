@@ -4,9 +4,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use indicatif::{ProgressBar, ProgressStyle};
 use kururi_core::{
-    BatchConfig, CancellationToken, DatasetConfig, LegOptions, Locale, ProgressReporter,
-    QualityOptions, SizingJobConfig, SizingPipeline, StanceOptions, inspect_motion, inspect_pmx,
-    load_motion_file,
+    ArmAlignmentOptions, ArmAvoidanceOptions, BatchConfig, CameraOptions, CancellationToken,
+    DatasetConfig, LegOptions, Locale, ProgressReporter, QualityOptions, SizingJobConfig,
+    SizingPipeline, StanceOptions, inspect_motion, inspect_pmx, load_motion_file,
 };
 use kururi_mmd::VmdMotion;
 use kururi_mmd::csv_io::{
@@ -66,6 +66,38 @@ enum Commands {
         #[arg(long)]
         twist: bool,
 
+        /// Enable automatic head rigid-body arm collision avoidance
+        #[arg(long)]
+        avoid_head: bool,
+
+        /// Additional static PMX rigid body names for arm collision avoidance (repeatable)
+        #[arg(long = "avoid-rb")]
+        avoid_rb: Vec<String>,
+
+        /// Enable wrist-to-wrist & multi-character contact alignment
+        #[arg(long)]
+        align_wrist: bool,
+
+        /// Enable finger-to-finger contact alignment
+        #[arg(long)]
+        align_finger: bool,
+
+        /// Enable hand-to-floor contact alignment
+        #[arg(long)]
+        align_floor: bool,
+
+        /// Optional input camera .vmd to retarget alongside the character motion
+        #[arg(long)]
+        camera: Option<PathBuf>,
+
+        /// Output path for retargeted camera .vmd (defaults to `<camera>_sized.vmd`)
+        #[arg(long)]
+        camera_out: Option<PathBuf>,
+
+        /// Optional distance ratio limit for camera retargeting (e.g. 2.0; omit for unlimited)
+        #[arg(long)]
+        camera_limit: Option<f64>,
+
         /// Global horizontal movement multiplier (default 1.0)
         #[arg(long)]
         move_ratio: Option<f64>,
@@ -75,6 +107,49 @@ enum Commands {
         leg_offset: Option<f64>,
 
         /// Worker thread count (defaults to CPU core count)
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+
+    /// Retarget a camera .vmd directly using an existing source/target motion pair
+    Camera {
+        /// Input camera .vmd file
+        #[arg(long)]
+        camera: PathBuf,
+
+        /// Source PMX model the camera was authored for
+        #[arg(long)]
+        source_model: PathBuf,
+
+        /// Target PMX model to frame
+        #[arg(long)]
+        target_model: PathBuf,
+
+        /// Source character motion (.vmd or .vpd)
+        #[arg(long)]
+        source_motion: PathBuf,
+
+        /// Already-sized target character motion (.vmd or .vpd)
+        #[arg(long)]
+        target_motion: PathBuf,
+
+        /// Output camera .vmd path
+        #[arg(short, long)]
+        output: PathBuf,
+
+        /// Optional distance ratio limit (e.g. 2.0; omit for unlimited)
+        #[arg(long)]
+        limit: Option<f64>,
+
+        /// Viewport aspect ratio (e.g. 16:9, 9:16, or float like 1.7778)
+        #[arg(long, default_value = "16:9")]
+        aspect: String,
+
+        /// Vertical Y offset adjustment
+        #[arg(long, default_value_t = 0.0)]
+        offset_y: f64,
+
+        /// Worker thread count
         #[arg(long)]
         threads: Option<usize>,
     },
@@ -212,6 +287,14 @@ fn main() -> Result<()> {
             output,
             stance,
             twist,
+            avoid_head,
+            avoid_rb,
+            align_wrist,
+            align_finger,
+            align_floor,
+            camera,
+            camera_out,
+            camera_limit,
             move_ratio,
             leg_offset,
             threads,
@@ -244,6 +327,38 @@ fn main() -> Result<()> {
                 };
                 stance_opts.twist_dispersion = twist;
 
+                let avoidance = ArmAvoidanceOptions {
+                    enabled: avoid_head || !avoid_rb.is_empty(),
+                    auto_head: avoid_head,
+                    target_rigidbodies: avoid_rb,
+                    ..Default::default()
+                };
+
+                let arm_alignment = ArmAlignmentOptions {
+                    enabled: align_wrist || align_finger || align_floor,
+                    wrist: align_wrist,
+                    finger: align_finger,
+                    floor: align_floor,
+                    ..Default::default()
+                };
+
+                let cam_opts = camera.map(|cam_path| {
+                    let out = camera_out.unwrap_or_else(|| {
+                        let stem = cam_path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("camera");
+                        cam_path.with_file_name(format!("{stem}_sized.vmd"))
+                    });
+                    CameraOptions {
+                        motion: cam_path,
+                        output: out,
+                        camera_only: false,
+                        distance_limit: camera_limit,
+                        ..Default::default()
+                    }
+                });
+
                 SizingJobConfig {
                     locale,
                     threads,
@@ -251,16 +366,22 @@ fn main() -> Result<()> {
                         move_correction_ratio: move_ratio.unwrap_or(1.0),
                         leg_offsets: leg_offset.map(|v| vec![v]).unwrap_or_default(),
                     },
+                    arm_alignment,
+                    camera: cam_opts,
                     quality: QualityOptions::default(),
                     datasets: vec![DatasetConfig {
                         motion: motion_path,
+                        target_motion: None,
                         source_model: source_path,
                         target_model: target_path,
                         output: out_path,
                         stance: stance_opts,
+                        avoidance,
                         morphs: Vec::new(),
                         source_bone_aliases: Default::default(),
                         target_bone_aliases: Default::default(),
+                        camera_source_model: None,
+                        camera_offset_y: 0.0,
                     }],
                 }
             };
@@ -288,14 +409,91 @@ fn main() -> Result<()> {
             );
             for ds in &report.datasets {
                 println!(
-                    "  [#{no}] -> {out} | ratios=(xz:{xz:.4}, y:{y:.4}) | bones={bf} morphs={mf} | passes=[{passes}]",
+                    "  [#{no}] -> {out} | ratios=(xz:{xz:.4}, y:{y:.4}) | bones={bf} morphs={mf} | avoid={av} | passes=[{passes}]",
                     no = ds.index + 1,
                     out = ds.output_path.display(),
                     xz = ds.ratios.xz_ratio,
                     y = ds.ratios.y_ratio,
                     bf = ds.bone_frames_out,
                     mf = ds.morph_frames_out,
+                    av = ds.avoidance.frames_adjusted,
                     passes = ds.executed_stance_passes.join(", "),
+                );
+            }
+            if report.alignment.frames_adjusted > 0 {
+                println!(
+                    "  Alignment: {} frames (wrist={}, finger={}, floor={})",
+                    report.alignment.frames_adjusted,
+                    report.alignment.wrist_contacts,
+                    report.alignment.finger_contacts,
+                    report.alignment.floor_contacts
+                );
+            }
+            if let Some(cam) = &report.camera {
+                println!(
+                    "  Camera: {} keyframes processed ({} static copied, {} refined)",
+                    cam.keyframes_processed,
+                    cam.copied_static_frames,
+                    cam.refined_framing_frames
+                );
+            }
+        }
+
+        Commands::Camera {
+            camera,
+            source_model,
+            target_model,
+            source_motion,
+            target_motion,
+            output,
+            limit,
+            aspect,
+            offset_y,
+            threads,
+        } => {
+            let aspect_ratio = parse_aspect_ratio(&aspect)?;
+            let job = SizingJobConfig {
+                locale,
+                threads,
+                leg: LegOptions::default(),
+                arm_alignment: ArmAlignmentOptions::default(),
+                camera: Some(CameraOptions {
+                    motion: camera,
+                    output: output.clone(),
+                    camera_only: true,
+                    distance_limit: limit,
+                    aspect_ratio,
+                    refine_vertical_framing: true,
+                }),
+                quality: QualityOptions::default(),
+                datasets: vec![DatasetConfig {
+                    motion: source_motion,
+                    target_motion: Some(target_motion),
+                    source_model,
+                    target_model,
+                    output: PathBuf::new(),
+                    stance: StanceOptions::minimal(),
+                    avoidance: ArmAvoidanceOptions::default(),
+                    morphs: Vec::new(),
+                    source_bone_aliases: Default::default(),
+                    target_bone_aliases: Default::default(),
+                    camera_source_model: None,
+                    camera_offset_y: offset_y,
+                }],
+            };
+
+            let progress = CliProgress::new();
+            let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new());
+            let report = pipeline.run()?;
+            progress.finish();
+            if let Some(cam) = &report.camera {
+                println!(
+                    "Camera done in {:.3}s -> {} ({} keyframes, {} static copied, {} refined)",
+                    report.elapsed.as_secs_f64(),
+                    output.display(),
+                    cam.keyframes_processed,
+                    cam.copied_static_frames,
+                    cam.refined_framing_frames
                 );
             }
         }
@@ -460,4 +658,20 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn parse_aspect_ratio(raw: &str) -> Result<f64> {
+    if let Some((w, h)) = raw.split_once(':') {
+        let wf: f64 = w.trim().parse().context("invalid aspect ratio width")?;
+        let hf: f64 = h.trim().parse().context("invalid aspect ratio height")?;
+        if wf <= 0.0 || hf <= 0.0 {
+            bail!("aspect ratio dimensions must be positive");
+        }
+        return Ok(wf / hf);
+    }
+    let val: f64 = raw.trim().parse().context("invalid aspect ratio float")?;
+    if val <= 0.0 {
+        bail!("aspect ratio must be positive");
+    }
+    Ok(val)
 }

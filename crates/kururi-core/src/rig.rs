@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use glam::DVec3;
-use kururi_mmd::{BoneTail, PmxModel, VmdMotion};
+use glam::{DQuat, DVec3};
+use kururi_mmd::{BoneTail, PmxModel, RigidBodyMode, RigidBodyShape, VmdMotion};
 use smallvec::SmallVec;
 
 use crate::bone_alias::BoneAliasResolver;
-use crate::math::EPSILON;
+use crate::math::{EPSILON, quat_from_euler_qt};
 
 /// Compact dense index into `SizingRig::bones`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -85,6 +85,18 @@ pub struct ModelProportions {
     pub leg_y_span: f64,
 }
 
+/// Static rigid body resolved to a dense `BoneId` for collision avoidance.
+#[derive(Debug, Clone)]
+pub struct RigRigidBody {
+    pub name: String,
+    pub bone_id: BoneId,
+    pub shape: RigidBodyShape,
+    pub size: DVec3,
+    pub position: DVec3,
+    pub rotation: DQuat,
+    pub is_chibi: bool,
+}
+
 /// Immutable-PMX-backed sizing skeleton with resolved aliases, mesh-grounded anchors,
 /// virtual helper bones, and $O(1)$ name-to-`BoneId` lookup.
 #[derive(Debug, Clone)]
@@ -99,6 +111,10 @@ pub struct SizingRig {
     pub right_toe_vertex_pos: DVec3,
     pub left_sole_pos: DVec3,
     pub right_sole_pos: DVec3,
+    pub left_palm_radius: f64,
+    pub right_palm_radius: f64,
+    pub rigidbodies: Vec<RigRigidBody>,
+    pub head_avoidance_sphere: Option<RigRigidBody>,
 }
 
 impl SizingRig {
@@ -231,12 +247,17 @@ impl SizingRig {
             right_toe_vertex_pos: DVec3::new(-0.8, 0.0, -1.5),
             left_sole_pos: DVec3::new(0.8, 0.0, 0.0),
             right_sole_pos: DVec3::new(-0.8, 0.0, 0.0),
+            left_palm_radius: 0.35,
+            right_palm_radius: 0.35,
+            rigidbodies: Vec::new(),
+            head_avoidance_sphere: None,
         };
 
         // 3. Extract anatomical mesh anchors & insert virtual sizing bones
         rig.build_virtual_bones(&bone_verts);
         rig.can_arm_sizing = rig.check_arm_sizing_support();
         rig.proportions = rig.compute_proportions();
+        rig.extract_rigidbodies_and_palms(pmx, &bone_verts);
 
         rig
     }
@@ -396,6 +417,146 @@ impl SizingRig {
             let mid = (self.bones[ll.0].rest_position + self.bones[rl.0].rest_position) * 0.5;
             let parent = self.id("下半身");
             self.add_virtual_bone("足中間", DVec3::new(0.0, mid.y, mid.z), parent);
+        }
+
+        // Finger tip virtual anchors ({左/右}{親指/人指/中指/薬指/小指}先実体)
+        const FINGERS: &[(&str, &str)] = &[
+            ("親指", "２"),
+            ("人指", "３"),
+            ("中指", "３"),
+            ("薬指", "３"),
+            ("小指", "３"),
+        ];
+        for side in ["左", "右"] {
+            let side_dir = if side == "左" { DVec3::X } else { -DVec3::X };
+            for &(fname, end_num) in FINGERS {
+                let end_bone_name = format!("{side}{fname}{end_num}");
+                let Some(end_id) = self.id(&end_bone_name) else {
+                    continue;
+                };
+                let end_pos = self.bones[end_id.0].rest_position;
+                let tip_pos = bone_verts
+                    .get(&end_id.0)
+                    .and_then(|vs| {
+                        vs.iter()
+                            .copied()
+                            .max_by(|a, b| a.distance_squared(end_pos).total_cmp(&b.distance_squared(end_pos)))
+                    })
+                    .unwrap_or_else(|| {
+                        let dir = self.local_x_axis(end_id);
+                        let d = if dir.length_squared() > EPSILON {
+                            dir
+                        } else {
+                            side_dir
+                        };
+                        end_pos + d * 0.25
+                    });
+                self.add_virtual_bone(&format!("{side}{fname}先実体"), tip_pos, Some(end_id));
+            }
+        }
+    }
+
+    fn extract_rigidbodies_and_palms(
+        &mut self,
+        pmx: &PmxModel,
+        bone_verts: &HashMap<usize, Vec<DVec3>>,
+    ) {
+        let is_chibi = self.proportions.heads_tall <= 3.0;
+        let raw_bone_count = pmx.bones.len();
+
+        // Static PMX rigid bodies for arm collision avoidance
+        for rb in &pmx.rigidbodies {
+            if rb.mode != RigidBodyMode::Static {
+                continue;
+            }
+            if rb.bone_index < 0 || (rb.bone_index as usize) >= raw_bone_count {
+                continue;
+            }
+            let rot = quat_from_euler_qt(
+                f64::from(rb.rotation.x).to_degrees(),
+                f64::from(rb.rotation.y).to_degrees(),
+                f64::from(rb.rotation.z).to_degrees(),
+            );
+            self.rigidbodies.push(RigRigidBody {
+                name: rb.name.clone(),
+                bone_id: BoneId(rb.bone_index as usize),
+                shape: rb.shape,
+                size: rb.size.as_dvec3(),
+                position: rb.position.as_dvec3(),
+                rotation: rot,
+                is_chibi,
+            });
+        }
+
+        // Auto head avoidance sphere derived from head mesh vertices (or existing head static RB)
+        if let Some(head_id) = self.id("頭") {
+            let head_pos = self.bones[head_id.0].rest_position;
+            if let Some(verts) = bone_verts.get(&head_id.0)
+                && !verts.is_empty()
+            {
+                let mut min_v = DVec3::splat(f64::INFINITY);
+                let mut max_v = DVec3::splat(f64::NEG_INFINITY);
+                for &v in verts {
+                    min_v = min_v.min(v);
+                    max_v = max_v.max(v);
+                }
+                let center = (min_v + max_v) * 0.5;
+                let half_ext = (max_v - min_v) * 0.5;
+                let radius = half_ext.x.max(half_ext.y).max(half_ext.z).max(0.5);
+                self.head_avoidance_sphere = Some(RigRigidBody {
+                    name: "頭接触回避".into(),
+                    bone_id: head_id,
+                    shape: RigidBodyShape::Sphere,
+                    size: DVec3::new(radius, 0.0, 0.0),
+                    position: DVec3::new(0.0, center.y.max(head_pos.y), center.z),
+                    rotation: DQuat::IDENTITY,
+                    is_chibi,
+                });
+            } else if let Some(existing) = self
+                .rigidbodies
+                .iter()
+                .find(|r| r.bone_id == head_id)
+                .cloned()
+            {
+                self.head_avoidance_sphere = Some(existing);
+            } else {
+                let r = (self.proportions.face_length * 0.52).max(0.5);
+                self.head_avoidance_sphere = Some(RigRigidBody {
+                    name: "頭接触回避".into(),
+                    bone_id: head_id,
+                    shape: RigidBodyShape::Sphere,
+                    size: DVec3::new(r, 0.0, 0.0),
+                    position: head_pos + DVec3::new(0.0, r * 0.9, 0.0),
+                    rotation: DQuat::IDENTITY,
+                    is_chibi,
+                });
+            }
+        }
+
+        // Estimate wrist / palm thickness radius for floor & palm contact offsets
+        let default_palm = (self.proportions.total_height * 0.022).clamp(0.15, 0.8);
+        for (side, is_left) in [("左", true), ("右", false)] {
+            let radius = self
+                .id(&format!("{side}手首"))
+                .and_then(|wid| {
+                    let wp = self.bones[wid.0].rest_position;
+                    bone_verts.get(&wid.0).and_then(|vs| {
+                        if vs.is_empty() {
+                            return None;
+                        }
+                        let mut sum = 0.0;
+                        for &v in vs {
+                            sum += (v - wp).length();
+                        }
+                        Some((sum / vs.len() as f64 * 0.65).clamp(0.12, 1.0))
+                    })
+                })
+                .unwrap_or(default_palm);
+            if is_left {
+                self.left_palm_radius = radius;
+            } else {
+                self.right_palm_radius = radius;
+            }
         }
     }
 

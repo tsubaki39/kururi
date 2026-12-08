@@ -2,12 +2,18 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use glam::{Quat, Vec2, Vec3};
 use kururi_core::bezier::evaluate;
 use kururi_core::kinematics::eval_chain_fk;
+use kururi_core::service::arm_alignment::{AlignmentDataset, execute_arm_alignment};
+use kururi_core::service::arm_avoidance::execute_arm_avoidance;
+use kururi_core::service::camera_service::{CameraDataset, execute_camera_sizing};
+use kururi_core::service::leg_ratio::compute_raw_leg_ratios;
 use kururi_core::{
-    BoneAliasResolver, LegOptions, QualityOptions, SizingRig, StanceOptions, size_motion_in_memory,
+    ArmAlignmentOptions, ArmAvoidanceOptions, BoneAliasResolver, CameraOptions, LegOptions,
+    QualityOptions, SizingRig, StanceOptions, size_motion_in_memory,
 };
 use kururi_mmd::{
-    Bone, BoneFlags, BoneInterpolation, BoneKeyframe, BoneTail, BoneTrack, CubicBezier, PmxHeader,
-    PmxModel, PmxTextEncoding, Vertex, VertexDeform, VmdMotion,
+    Bone, BoneFlags, BoneInterpolation, BoneKeyframe, BoneTail, BoneTrack, CameraInterpolation,
+    CameraKeyframe, CubicBezier, PmxHeader, PmxModel, PmxTextEncoding, Vertex, VertexDeform,
+    VmdMotion,
 };
 
 fn bench_pmx(scale: f32, arm_drop_deg: f32) -> PmxModel {
@@ -255,6 +261,79 @@ fn benchmarks(c: &mut Criterion) {
         let leg = LegOptions::default();
         let quality = QualityOptions::default();
         b.iter(|| size_motion_in_memory(&org, &rep, &motion_5k, &stance, &leg, &quality, &[]));
+    });
+
+    let rep_rig = SizingRig::from_pmx(&rep, &aliases);
+    c.bench_function("arm_avoidance_5000_frames", |b| {
+        let opts = ArmAvoidanceOptions {
+            enabled: true,
+            auto_head: true,
+            target_rigidbodies: Vec::new(),
+            margin_scale: 1.05,
+        };
+        let quality = QualityOptions::default();
+        b.iter(|| {
+            let mut m = motion_5k.clone();
+            execute_arm_avoidance(&rep_rig, &mut m, &opts, &quality)
+        });
+    });
+
+    c.bench_function("arm_alignment_5000_frames", |b| {
+        let opts = ArmAlignmentOptions {
+            enabled: true,
+            wrist: true,
+            finger: false,
+            floor: true,
+            ..Default::default()
+        };
+        let quality = QualityOptions::default();
+        let ratios = compute_raw_leg_ratios(&rig, &rep_rig);
+        b.iter(|| {
+            let mut m = motion_5k.clone();
+            execute_arm_alignment(
+                &mut [AlignmentDataset {
+                    org_rig: &rig,
+                    rep_rig: &rep_rig,
+                    org_motion: &motion_5k,
+                    rep_motion: &mut m,
+                    ratios,
+                    skip_arm_check: false,
+                }],
+                &opts,
+                &quality,
+            )
+        });
+    });
+
+    let mut cam_1k = VmdMotion::default();
+    for f in 0..1000u32 {
+        let t = f as f32 * 0.03;
+        cam_1k.cameras.push(CameraKeyframe {
+            frame: f,
+            distance: -40.0 - t.sin() * 5.0,
+            position: Vec3::new(t.sin() * 2.0, 9.5, 0.0),
+            rotation: Vec3::new(0.0, t * 0.1, 0.0),
+            interpolation: CameraInterpolation::default(),
+            fov: 30,
+            orthographic: false,
+        });
+    }
+    c.bench_function("camera_sizing_1000_keys", |b| {
+        let opts = CameraOptions::default();
+        b.iter(|| {
+            let mut c_m = cam_1k.clone();
+            execute_camera_sizing(
+                &[CameraDataset {
+                    org_rig: &rig,
+                    rep_rig: &rep_rig,
+                    org_motion: &motion_5k,
+                    rep_motion: &motion_5k,
+                    camera_offset_y: 0.0,
+                }],
+                &mut c_m,
+                &opts,
+            )
+        });
     });
 }
 
