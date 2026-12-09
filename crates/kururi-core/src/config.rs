@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
-use crate::i18n::Locale;
 
 /// Thread-safe cooperative cancellation token for long-running sizing jobs.
 #[derive(Debug, Clone, Default)]
@@ -281,8 +280,6 @@ pub struct DatasetConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SizingJobConfig {
     #[serde(default)]
-    pub locale: Locale,
-    #[serde(default)]
     pub threads: Option<usize>,
     #[serde(default)]
     pub leg: LegOptions,
@@ -314,8 +311,7 @@ impl SizingJobConfig {
     /// Generates an annotated sample TOML configuration template.
     pub fn sample_toml() -> &'static str {
         r#"# Kururi Motion Sizing Configuration
-locale = "zh-cn" # "zh-cn" | "ja-jp" | "en-us"
-# threads = 8    # Omit to use all available CPU cores
+# threads = 8      # Omit to use all available CPU cores
 
 [leg]
 move_correction_ratio = 1.0
@@ -392,8 +388,6 @@ margin_scale = 1.05
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchConfig {
     #[serde(default)]
-    pub locale: Locale,
-    #[serde(default)]
     pub threads: Option<usize>,
     pub jobs: Vec<SizingJobConfig>,
 }
@@ -415,7 +409,6 @@ impl BatchConfig {
 
     pub fn sample_toml() -> &'static str {
         r#"# Kururi Batch Sizing Configuration
-locale = "zh-cn"
 
 [[jobs]]
 [[jobs.datasets]]

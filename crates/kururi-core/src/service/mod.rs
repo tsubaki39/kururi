@@ -16,6 +16,7 @@ use tracing::info;
 use crate::bone_alias::BoneAliasResolver;
 use crate::config::{CancellationToken, ProgressReporter, SizingJobConfig};
 use crate::error::{CoreError, Result};
+use crate::i18n::Locale;
 use crate::rig::{ModelProportions, SizingRig};
 use crate::service::arm_alignment::{AlignmentDataset, AlignmentStats, execute_arm_alignment};
 use crate::service::arm_avoidance::{AvoidanceStats, execute_arm_avoidance};
@@ -168,6 +169,7 @@ pub struct SizingPipeline<'a> {
     config: &'a SizingJobConfig,
     progress: &'a dyn ProgressReporter,
     cancel: CancellationToken,
+    locale: Locale,
 }
 
 impl<'a> SizingPipeline<'a> {
@@ -180,7 +182,13 @@ impl<'a> SizingPipeline<'a> {
             config,
             progress,
             cancel,
+            locale: Locale::default(),
         }
+    }
+
+    pub fn with_locale(mut self, locale: Locale) -> Self {
+        self.locale = locale;
+        self
     }
 
     fn check_cancel(&self) -> Result<()> {
@@ -207,7 +215,7 @@ impl<'a> SizingPipeline<'a> {
 
     fn run_inner(&self) -> Result<SizingReport> {
         let start = Instant::now();
-        let loc = self.config.locale.code();
+        let loc = self.locale.code();
         let total_stages = 9usize;
         let camera_only = self
             .config

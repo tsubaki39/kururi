@@ -73,6 +73,7 @@ impl ProgressReporter for GuiProgress {
 /// Spawns a background sizing job executing `SizingPipeline`.
 pub fn spawn_sizing_job(
     cfg: SizingJobConfig,
+    locale: Locale,
     cancel: CancellationToken,
     tx: Sender<UiEvent>,
     ctx: egui::Context,
@@ -82,8 +83,8 @@ pub fn spawn_sizing_job(
             tx: tx.clone(),
             ctx: ctx.clone(),
         };
-        let pipeline = SizingPipeline::new(&cfg, &progress, cancel);
-        let res = pipeline.run().map_err(|e| e.localized(cfg.locale));
+        let pipeline = SizingPipeline::new(&cfg, &progress, cancel).with_locale(locale);
+        let res = pipeline.run().map_err(|e| e.localized(locale));
         let _ = tx.send(UiEvent::SizingFinished(res));
         ctx.request_repaint();
     });
@@ -100,8 +101,7 @@ pub fn spawn_batch_jobs(
     thread::spawn(move || {
         let mut succeeded = 0usize;
         let mut failed = 0usize;
-        for (idx, mut cfg) in jobs.into_iter().enumerate() {
-            cfg.locale = locale;
+        for (idx, cfg) in jobs.into_iter().enumerate() {
             if cancel.is_cancelled() {
                 let _ = tx.send(UiEvent::BatchJobProgress {
                     index: idx,
@@ -120,7 +120,8 @@ pub fn spawn_batch_jobs(
                 tx: tx.clone(),
                 ctx: ctx.clone(),
             };
-            let pipeline = SizingPipeline::new(&cfg, &progress, cancel.clone());
+            let pipeline =
+                SizingPipeline::new(&cfg, &progress, cancel.clone()).with_locale(locale);
             match pipeline.run() {
                 Ok(rep) => {
                     succeeded += 1;
@@ -262,11 +263,11 @@ pub fn spawn_inspect_motion(
 pub fn spawn_preview_build(
     cfg: SizingJobConfig,
     dataset_idx: usize,
+    locale: Locale,
     tx: Sender<UiEvent>,
     ctx: egui::Context,
 ) {
     thread::spawn(move || {
-        let locale = cfg.locale;
         let loc = locale.code();
         let res = (|| -> Result<PreviewBundle, String> {
             let ds = cfg.datasets.get(dataset_idx).ok_or_else(|| {

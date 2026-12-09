@@ -25,10 +25,6 @@ use tracing_subscriber::EnvFilter;
     about = "Kururi — High-performance Rust MMD motion retargeting (sizing) tool"
 )]
 struct Cli {
-    /// UI / log language
-    #[arg(long, default_value = "zh-cn", global = true)]
-    lang: String,
-
     /// Enable verbose tracing output
     #[arg(short, long, global = true)]
     verbose: bool,
@@ -272,7 +268,7 @@ impl ProgressReporter for CliProgress {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let locale = Locale::parse(&cli.lang).unwrap_or(Locale::ZhCn);
+    let locale = Locale::detect();
     rust_i18n::set_locale(locale.code());
 
     let filter = if cli.verbose {
@@ -365,7 +361,6 @@ fn main() -> Result<()> {
                 });
 
                 SizingJobConfig {
-                    locale,
                     threads,
                     leg: LegOptions {
                         move_correction_ratio: move_ratio.unwrap_or(1.0),
@@ -391,7 +386,6 @@ fn main() -> Result<()> {
                 }
             };
 
-            job.locale = locale;
             if let Some(t) = threads {
                 job.threads = Some(t);
             }
@@ -403,7 +397,8 @@ fn main() -> Result<()> {
             }
 
             let progress = CliProgress::new();
-            let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new());
+            let pipeline =
+                SizingPipeline::new(&job, &progress, CancellationToken::new()).with_locale(locale);
             let report = pipeline.run().map_err(|e| anyhow!(e.localized(locale)))?;
             progress.finish();
 
@@ -470,7 +465,6 @@ fn main() -> Result<()> {
         } => {
             let aspect_ratio = parse_aspect_ratio(&aspect)?;
             let job = SizingJobConfig {
-                locale,
                 threads,
                 leg: LegOptions::default(),
                 arm_alignment: ArmAlignmentOptions::default(),
@@ -500,7 +494,8 @@ fn main() -> Result<()> {
             };
 
             let progress = CliProgress::new();
-            let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new());
+            let pipeline =
+                SizingPipeline::new(&job, &progress, CancellationToken::new()).with_locale(locale);
             let report = pipeline.run().map_err(|e| anyhow!(e.localized(locale)))?;
             progress.finish();
             if let Some(cam) = &report.camera {
@@ -525,12 +520,12 @@ fn main() -> Result<()> {
             let total = batch.jobs.len();
             println!("{}", t!("batch.start", total = total));
             for (idx, mut job) in batch.jobs.into_iter().enumerate() {
-                job.locale = locale;
                 if let Some(t_cnt) = threads.or(batch.threads) {
                     job.threads = Some(t_cnt);
                 }
                 let progress = CliProgress::new();
-                let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new());
+                let pipeline = SizingPipeline::new(&job, &progress, CancellationToken::new())
+                    .with_locale(locale);
                 let report = pipeline.run().map_err(|e| anyhow!(e.localized(locale)))?;
                 progress.finish();
                 println!(

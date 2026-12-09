@@ -303,7 +303,6 @@ impl KururiApp {
                 "toml" | "json" => match SizingJobConfig::from_file(&path) {
                     Ok(cfg) => {
                         self.state.apply_job_config(cfg);
-                        rust_i18n::set_locale(self.state.locale.code());
                         panels::sizing::trigger_inspect_all(&self.state, &self.tx, ctx);
                         self.state.push_log(
                             LogLevel::Success,
@@ -507,7 +506,6 @@ impl eframe::App for KururiApp {
                             match SizingJobConfig::from_file(&path) {
                                 Ok(cfg) => {
                                     self.state.apply_job_config(cfg);
-                                    rust_i18n::set_locale(self.state.locale.code());
                                     panels::sizing::trigger_inspect_all(
                                         &self.state,
                                         &self.tx,
@@ -551,6 +549,7 @@ impl eframe::App for KururiApp {
                                 self.state.progress_message = tr!("msg.starting").into();
                                 spawn_sizing_job(
                                     cfg,
+                                    self.state.locale,
                                     self.cancel_token.clone(),
                                     self.tx.clone(),
                                     ctx.clone(),

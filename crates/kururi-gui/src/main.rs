@@ -33,7 +33,8 @@ pub fn load_logo_rgba() -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn main() -> eframe::Result {
-    rust_i18n::set_locale(Locale::default().code());
+    let locale = Locale::detect();
+    rust_i18n::set_locale(locale.code());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(tr!("app_title"))
         .with_inner_size([1180.0, 780.0])

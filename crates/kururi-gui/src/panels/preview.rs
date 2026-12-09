@@ -68,6 +68,7 @@ pub fn show(
                             spawn_preview_build(
                                 cfg,
                                 state.selected_dataset,
+                                state.locale,
                                 tx.clone(),
                                 ctx.clone(),
                             );

@@ -270,7 +270,7 @@ pub struct AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            locale: Locale::ZhCn,
+            locale: Locale::detect(),
             dark_mode: true,
             active_tab: ActiveTab::Sizing,
             selected_dataset: 0,
@@ -439,7 +439,6 @@ impl AppState {
         };
 
         Ok(SizingJobConfig {
-            locale: self.locale,
             threads: if self.threads == 0 {
                 None
             } else {
@@ -456,9 +455,8 @@ impl AppState {
         })
     }
 
-    /// Loads a `SizingJobConfig` (from TOML/JSON) into the live UI state.
+    /// Loads a `SizingJobConfig` (from TOML/JSON) into the live UI state without overriding UI locale.
     pub fn apply_job_config(&mut self, cfg: SizingJobConfig) {
-        self.locale = cfg.locale;
         self.threads = cfg.threads.unwrap_or(0);
         self.move_correction_ratio = cfg.leg.move_correction_ratio;
         self.arm_alignment = cfg.arm_alignment;
@@ -527,7 +525,6 @@ impl AppState {
 
     pub fn to_batch_config(&self) -> BatchConfig {
         BatchConfig {
-            locale: self.locale,
             threads: if self.threads == 0 {
                 None
             } else {
@@ -574,12 +571,17 @@ mod tests {
 
         let cfg = state.to_job_config().expect("valid job config");
         let toml_str = toml::to_string_pretty(&cfg).expect("serialize toml");
+        assert!(!toml_str.contains("locale"));
         let parsed: SizingJobConfig = toml::from_str(&toml_str).expect("deserialize toml");
 
-        let mut restored = AppState::default();
+        let mut restored = AppState {
+            locale: Locale::EnUs,
+            ..Default::default()
+        };
         restored.apply_job_config(parsed);
 
-        assert_eq!(restored.locale, Locale::JaJp);
+        // Applying an external preset should preserve the user's current GUI language
+        assert_eq!(restored.locale, Locale::EnUs);
         assert_eq!(restored.threads, 4);
         assert!((restored.move_correction_ratio - 1.15).abs() < 1e-6);
         assert!(restored.camera_enabled);
